@@ -219,6 +219,23 @@ test('limits view: import status, form, results, escaping', () => {
   assert.match(html, /data-permit-result="P1">30B0001/); assert.match(html, /台1、台17/);
   assert.match(html, /href="\/app\/fleet-permit-route\/P1">編輯/); assert.ok(!html.includes('<b>X</b>'));
   assert.match(html, /通行證 30B0001（TRK-0001）｜2026-11-27 10:00 檢查｜路線 台1、台17/);
+  assert.ok(!html.includes('fc-sections'));                           // no section report → no table
+  // section matching (road-info-13): outside count, roads checked whole, the conversion table, the km-post card
+  ctx.l.set('limitsData', {installed: true, stale_days: 35, sources: {height: 'h', weight: 'w', kmpost: 'k'},
+    latest: {height: null, weight: null, kmpost: null}, permits: [
+    {name: 'P1', permit_no: '30B0001', plate: 'TRK-0001', active: 1, expired: false, checked_at: '2026-11-27 10:00', red_count: 2, yellow_count: 0,
+     outside_count: 7, whole_roads: ['台19', '<i>台29</i>'], routes: '台1｜甲－乙\n台19｜丙－丁'}]});
+  ctx.l.set('limitsCheck', {permit_no: '30B0001', routes: ['台1', '台19'], used_b1: false, red: 2, yellow: 0, outside: 7, conflicts: [], sections: [
+    {road: '台1', section: '新北桃園市界－楓港', status: 'placed', low: 27, high: 461.1, note: '新北桃園市界：縣市界、楓港：村里'},
+    {road: '台19', section: '<b>自強大橋</b>－朴子', status: 'unplaced', low: null, high: null, note: '自強大橋 換不到里程；台19 整條路檢查'},
+    {road: '台17', section: '', status: 'whole', low: null, high: null, note: '沒有寫區段，整條路檢查'}]});
+  html = ctx.l.renderRoad();
+  assert.match(html, /核定區段外 7 處不計<\/small>/); assert.match(html, /整條檢查：台19、&lt;i&gt;台29/);
+  assert.match(html, /（核定區段外 7 處不計）/); assert.match(html, /核定區段換算：1／3 段換成里程，區段外 7 處不計/);
+  assert.match(html, /class="fc-sec-placed"><td>已換算<\/td><td>台1<\/td><td>新北桃園市界－楓港<\/td><td>27–461.1K/);
+  assert.match(html, /class="fc-sec-unplaced"><td>換不到里程/); assert.match(html, /<td>（整條）<\/td>/);
+  assert.ok(!html.includes('<b>自強大橋</b>') && !html.includes('<i>台29</i>'));
+  assert.match(html, /里程牌（公路局）｜換算區段用/); assert.match(html, /href="k"[^>]*>下載里程牌 CSV/);
 });
 
 (async () => {

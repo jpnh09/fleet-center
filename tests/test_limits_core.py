@@ -127,5 +127,123 @@ class PermitAlertTests(unittest.TestCase):
         many = [dict(self.a, km=float(i)) for i in range(8)]
         self.assertEqual(core.alert_lines(many)[-1], "另有 3 處")
 
+    def test_new_conflicts(self):
+        keys = core.conflict_keys([self.a])
+        self.assertEqual(core.new_conflicts([self.a, self.b, self.y], keys), [self.b])
+        self.assertEqual(core.new_conflicts([self.a], core.conflict_keys([self.a, self.b])), [])   # fewer: no alert
+        self.assertEqual(core.new_conflicts([self.a], None), [self.a])
+        # duplicate rows keep the fingerprint made before 2026-11-27 (list, not set)
+        self.assertNotEqual(core.conflict_fingerprint([self.a, self.a]), core.conflict_fingerprint([self.a]))
+
+
+class RouteLineTests(unittest.TestCase):
+    def test_lines(self):
+        lines = core.parse_route_lines("台19｜溪湖－竹塘、自強大橋－朴子－台南\n臺17線\n台19｜95K-100K+500\n台1, 台3｜x－y")
+        self.assertEqual(lines["台19"]["sections"], [["溪湖", "竹塘"], ["自強大橋", "朴子", "台南"], ["95K", "100K+500"]])
+        self.assertFalse(lines["台19"]["whole"])
+        self.assertTrue(lines["台17"]["whole"] and lines["台1"]["whole"] and lines["台3"]["whole"])
+        self.assertEqual(core.parse_route_lines("台1｜新北桃園市界－楓港（與台74甲線叉路口人行陸橋限高4.1公尺、禁行）")["台1"]["sections"],
+                         [["新北桃園市界", "楓港"]])                                   # the 、 inside a note is not a section
+        self.assertEqual(core.parse_route_lines("台2|關渡－萬里")["台2"]["sections"], [["關渡", "萬里"]])
+
+    def test_permit_text_both_styles(self):
+        box = "\n".join([
+            "一　車輛裝載後(超寬)過多,行駛時應加派有閃燈之前導車及後護車,否則通行證無效",
+            "        二　台1線：新北桃園市界－桃園－新竹－屏東",
+            "        －楓港（與台74甲線叉路口人行陸橋限高4.1公尺、禁行）",
+            "        三　甲南—【台17】—王功—【台17】—橋頭、台南—【台17】—高雄—【台17】—水底寮(東石南橋寬約",
+            "        6公尺；茄萣橋限重15公噸，禁行)。",
+            "        四　溪湖─【台19】─竹塘、褒忠─【台19】─朴子",
+            "        五　沿海三路/沿海二路—大業北路—台機路",
+            "        六　台29線：大發工業區、河堤路",
+            "        七　二城—【台9】—蘇澳",
+            "        八　108年12月23日以後安朔~草埔台9線修正為台9戊線",
+            "        九　台19線：自強大橋－朴子－台南",
+            "        --以下空白--", "17.8 公噸"])
+        self.assertEqual(core.routes_from_permit_text(box).splitlines(), [
+            "台1｜新北桃園市界－桃園－新竹－屏東－楓港",
+            "台17｜甲南－王功－橋頭、台南－高雄－水底寮",
+            "台19｜溪湖－竹塘、褒忠－朴子、自強大橋－朴子－台南",
+            "台29｜大發工業區、河堤路",
+            "台9｜二城－蘇澳",                                                       # 二城 at a line start is a place
+            "台9戊｜安朔－草埔"])
+        self.assertTrue(core.looks_like_permit_text(box))
+        self.assertFalse(core.looks_like_permit_text("台1｜桃園－新竹\n台17"))
+        self.assertEqual(core.routes_from_permit_text("每次運送限裝載1件"), "")
+
+
+def pt(road, km, county, town, village="", lat=None, lon=None):
+    return {"road_key": road, "km": km, "county": county, "town": town, "village": village, "lat": lat, "lon": lon}
+
+
+class PlaceTests(unittest.TestCase):
+    points = [pt("台19", km, "彰化縣", "彰化市", "富貴里") for km in (0.5, 1.0, 2.0)] + \
+        [pt("台19", km, "彰化縣", "溪湖鎮", "大突里") for km in (20.0, 22.0, 24.5)] + \
+        [pt("台19", km, "彰化縣", "竹塘鄉", "竹塘村") for km in (40.0, 43.0)] + \
+        [pt("台19", km, "雲林縣", "崙背鄉", "大有村") for km in (47.0, 49.0)] + \
+        [pt("台19", km, "雲林縣", "東區", "中山里") for km in (60.0,)] + [pt("台19", 61.0, "嘉義市", "東區", "中山里")] + \
+        [pt("台19", 90.0, "嘉義縣", "朴子市", "大鄉里"), pt("台19", 120.0, "臺南市", "安南區", "城中里"),
+         pt("台19", 132.0, "臺南市", "北區", "大港里")] + \
+        [pt("台1", km, "新北市", "樹林區", lat=25.0, lon=121.40 + km / 100) for km in (25.0, 26.0, 27.0)] + \
+        [pt("台1", km, "桃園市", "龜山區", lat=25.0, lon=121.40 + km / 100) for km in (28.0, 29.0)] + \
+        [pt("台31", km, "桃園市", "大園區", lat=25.0 + (km - 3) / 100, lon=121.68) for km in (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)]
+    index = core.place_index(points)
+
+    def test_places(self):
+        loc = lambda road, name: core.locate_place(self.index, road, name)
+        self.assertEqual(loc("台19", "溪湖"), (20.0, 24.5, "鄉鎮"))
+        self.assertEqual(loc("台19", "竹塘")[:2], (40.0, 43.0))                   # town wins over its village
+        self.assertEqual(loc("台19", "大突")[:2], (20.0, 24.5))                   # village
+        self.assertEqual(loc("台19", "台南"), (120.0, 132.0, "縣市"))             # 臺南市 written 台南
+        self.assertEqual(loc("台19", "95.5K"), (95.5, 95.5, "里程"))
+        self.assertIsNone(loc("台19", "東區"))                                     # same town name in two counties
+        self.assertIsNone(loc("台19", "中山"))                                     # same village name in two towns
+        self.assertIsNone(loc("台19", "自強大橋"))
+        self.assertIsNone(loc("台99", "溪湖"))
+        self.assertEqual(loc("台1", "新北桃園市界"), (27.0, 28.0, "縣市界"))
+        self.assertEqual(loc("台31", "台1線叉路口")[:2], (3.0, 3.0))               # 台31 posts near 台1 at km 28 (lon 121.68)
+        self.assertIsNone(loc("台31", "台4線叉路口"))                              # no points for 台4
+
+    def test_resolve(self):
+        lines = core.parse_route_lines("台19｜溪湖－竹塘、崙背－朴子－台南\n台1｜新北桃園市界－龜山\n台17")
+        ranges, report = core.resolve_sections(lines, self.index)
+        self.assertEqual(ranges["台19"], [(19.0, 44.0), (46.0, 133.0)])          # widened by PAD_KM, merged per road
+        self.assertEqual(ranges["台1"], [(26.0, 30.0)])
+        self.assertNotIn("台17", ranges)
+        self.assertEqual([r["status"] for r in report], ["placed", "placed", "placed", "whole"])
+        ranges, report = core.resolve_sections(core.parse_route_lines("台19｜溪湖－竹塘、自強大橋－朴子"), self.index)
+        self.assertNotIn("台19", ranges)                                         # one unplaced end: whole road
+        self.assertEqual(report[1]["status"], "unplaced")
+        self.assertIn("自強大橋 換不到里程", report[1]["note"])
+        self.assertTrue(all("台19 整條路檢查" in r["note"] for r in report))
+        ranges, report = core.resolve_sections(core.parse_route_lines("台19｜溪湖－台南－竹塘"), self.index)
+        self.assertNotIn("台19", ranges)                                         # 台南 is not between 溪湖 and 竹塘
+        self.assertIn("可能是同名地點", report[0]["note"])
+
+    def test_in_sections(self):
+        ranges = {"台19": [(19.0, 44.0)]}
+        self.assertTrue(core.in_sections({"road_key": "台19", "km": 30.0}, ranges))
+        self.assertFalse(core.in_sections({"road_key": "台19", "km": 1.0}, ranges))
+        self.assertTrue(core.in_sections({"road_key": "台19", "km": None}, ranges))   # no mileage: kept
+        self.assertTrue(core.in_sections({"road_key": "台19", "km": 0}, ranges))      # stored 0 = unknown: kept
+        self.assertTrue(core.in_sections({"road_key": "台17", "km": 1.0}, ranges))    # road checked whole
+        self.assertEqual(core.roads_needed(core.parse_route_lines("台31｜台4線叉路口－台66線叉路口")), {"台31", "台4", "台66"})
+
+
+class KmPostTests(unittest.TestCase):
+    def test_parse_and_validate(self):
+        head = "公路編號,起點樁號,隸屬縣市,隸屬鄉鎮,隸屬村里,坐標-E-WGS84,坐標-N-WGS84"
+        rows = [f"台19,{i}K+000,彰化縣,溪湖鎮,大突里,120.48,23.96" for i in range(3005)] + ["台19,,彰化縣,溪湖鎮,,120.4,23.9"]
+        points, invalid, columns, missing = core.parse_km_posts("\n".join([head] + rows).encode("cp950"))
+        self.assertEqual((len(points), invalid, missing), (3005, 1, []))
+        self.assertEqual(points[7], {"road": "台19", "road_key": "台19", "km": 7.0, "county": "彰化縣", "town": "溪湖鎮",
+                                     "village": "大突里", "lat": 23.96, "lon": 120.48})
+        self.assertIsNone(core.validate_km_posts(points, invalid, columns, missing))
+        self.assertIn("少於", core.validate_km_posts(points[:10], 0, columns, []))
+        _, _, _, missing = core.parse_km_posts("公路編號,隸屬縣市\n台1,新北市".encode("utf-8"))
+        self.assertEqual(missing, ["起點樁號", "隸屬鄉鎮"])
+        self.assertIn("缺少欄位", core.validate_km_posts([], 0, [], missing))
+
+
 if __name__ == "__main__":
     unittest.main()
