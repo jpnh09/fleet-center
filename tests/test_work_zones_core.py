@@ -40,6 +40,19 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(core.parse_dates("2026/03/02～2026/12/11"), (date(2026, 3, 2), date(2026, 12, 11)))
         self.assertEqual(core.parse_dates("115.3.2起"), (date(2026, 3, 2), None))
         self.assertEqual(core.parse_dates("115年2月30日"), (None, None))
+        # wordings seen in the 警廣 feed (2026-12-03)
+        cases = {"自115年1月2日至12月31日止": (date(2026, 1, 2), date(2026, 12, 31)),
+                 "115/12/3(四)~115/1/8(五)": (date(2026, 12, 3), date(2027, 1, 8)),
+                 "時間:115年10月12日 9時-116年10月20日 17時": (date(2026, 10, 12), date(2027, 10, 20)),
+                 "時間:至119年3月1日": (None, date(2030, 3, 1)),
+                 "自115年12月3日當日9時起至17時止": (date(2026, 12, 3), date(2026, 12, 3)),
+                 "於115年12月11日09:00至17:00止": (date(2026, 12, 11), date(2026, 12, 11)),
+                 "於115年12月2日至4日每日22時": (date(2026, 12, 2), date(2026, 12, 4)),
+                 "自115年12月6、12、13日每日8時起": (date(2026, 12, 6), date(2026, 12, 13)),
+                 "自115年11月30日及12月1、2、30日每日21時": (date(2026, 11, 30), date(2026, 12, 30)),
+                 "於115年8月1日起，每日": (date(2026, 8, 1), None)}
+        for text, expected in cases.items():
+            self.assertEqual(core.parse_dates(text), expected, text)
 
     def test_hours(self):
         self.assertEqual(core.parse_hours("08:00~17:00"), ("08:00", "17:00"))
@@ -48,6 +61,8 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(core.parse_hours("上午9時30分至下午4時"), ("09:30", "16:00"))
         self.assertEqual(core.parse_hours("全日管制"), ("00:00", "23:59"))
         self.assertEqual(core.parse_hours("維持一車道"), (None, None))
+        self.assertEqual(core.parse_hours("每日8至17時"), ("08:00", "17:00"))
+        self.assertEqual(core.parse_hours("每日21時起至隔日6時止"), ("21:00", "06:00"))
 
     def test_case_number(self):
         self.assertEqual(core.parse_notice("標案案號：114070090 台61線…")["case_no"], "114070090")
@@ -70,6 +85,14 @@ class LaneTests(unittest.TestCase):
         self.check("維持雙向通行", "狀態不明")
         self.check("施工", "狀態不明")
         self.check("", "狀態不明")
+        self.check("封閉台61線平面側車道外車道", "等同封閉")
+        self.check("封閉主線車道進行平交路口改善工程，側車道維持1汽車道", "等同封閉")
+        self.check("採全橋封閉施工", "等同封閉")
+        self.check("每整點放行10分鐘", "通過時注意")
+        self.check("封閉東向車道進行橋梁改善工程，調撥西向車道雙向通行", "通過時注意")
+        self.check("封閉上匝道進行隔音牆施工作業", "通過時注意")
+        self.check("路段多有工程車輛出入", "通過時注意")
+        self.check("雙向半半施工，維持雙向車輛可正常通行", "等同封閉", True)
 
 
 class StatusTests(unittest.TestCase):

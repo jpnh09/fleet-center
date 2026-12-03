@@ -52,6 +52,7 @@ def make_frappe():
     f.session = _dict(user="manager@x")
     f.get_roles = lambda: ["System Manager"]
     f.PermissionError = Throw
+    f.flags = _dict()
 
     def throw(msg, exc=Throw):
         raise exc(msg)
@@ -121,6 +122,8 @@ road_limits.PERMIT = "Fleet Permit Route"
 road_limits._points = lambda keys=None: []
 dispatch = types.ModuleType("fleet_bridge.notification_dispatch")
 dispatch.recipients = lambda: ["manager@x"]
+pbs_events = types.ModuleType("fleet_bridge.pbs_events")
+pbs_events.feed_status = lambda: {"last_import": None, "stale": True}
 sys.path.insert(0, str(PKG))
 import fleet_bridge  # noqa: E402
 from fleet_bridge import limits_core, work_zones_core  # noqa: E402
@@ -135,7 +138,7 @@ def _resolve(routes, points=None, cache=None):
 
 road_limits._resolve = _resolve
 sys.modules.update({"fleet_bridge.road_events": road_events, "fleet_bridge.road_limits": road_limits,
-                    "fleet_bridge.notification_dispatch": dispatch})
+                    "fleet_bridge.notification_dispatch": dispatch, "fleet_bridge.pbs_events": pbs_events})
 fleet_bridge.road_events, fleet_bridge.road_limits = road_events, road_limits
 from fleet_bridge import work_zones as wz  # noqa: E402
 

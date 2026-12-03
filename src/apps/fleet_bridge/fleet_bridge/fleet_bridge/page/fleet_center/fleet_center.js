@@ -80,7 +80,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     roadFilter = ["current","truck","major","latest","unknown","ended"].includes(saved.roadFilter) ? saved.roadFilter : "current",
     roadQuery = typeof saved.roadQuery === "string" ? saved.roadQuery : "",
     roadClass = ["all","國道","省道","b1"].includes(saved.roadClass) ? saved.roadClass : "all",
-    roadMode = ["map","limits","works"].includes(saved.roadMode) ? saved.roadMode : "list", mapAll = saved.mapAll === true,
+    roadMode = ["map","limits","works","pbs"].includes(saved.roadMode) ? saved.roadMode : "list", mapAll = saved.mapAll === true,
     roadData = null, roadLoading = false, roadError = false, roadRequesting = false,
     query = typeof saved.query === "string" ? saved.query : "",
     kind = labels[saved.kind] ? saved.kind : "", period = ["all","7","30","60","90","past"].includes(saved.period) ? saved.period : "all",
@@ -103,7 +103,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     .fc-high{box-shadow:inset 0 0 0 2px #c83232;font-weight:700}.fc-low{background:#f1f3f4;color:#4f5961;border-left-color:#a5afb5}.fc-low .fc-event-title{color:#3d474f}.fc-priority{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0;padding:12px;background:var(--control-bg);border-radius:8px}.fc-priority label{margin:0}.fc-priority select{border:1px solid var(--fc-line);border-radius:7px;padding:7px 10px;background:var(--card-bg);color:inherit}.fc-priority-high{background:#fde8e8;color:#9f1d1d;font-weight:700}.fc-priority-low{background:#eceff1;color:#65727a}.fc-show-low{display:flex;gap:6px;align-items:center;margin:0}.fc-toolbar .fc-show-low input{width:auto}.fc-low-count{font-size:12px;color:var(--fc-muted)}.fc-general-note{margin:16px 0;padding:14px;border:1px solid var(--fc-line);border-radius:10px;background:var(--control-bg)}.fc-general-note-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.fc-general-note h4{margin:0}.fc-general-note p{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0;color:var(--fc-muted)}.fc-manual-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:22px;padding-bottom:10px;border-bottom:1px solid var(--fc-line)}.fc-manual-bar h4{margin:0;font-size:15px}.fc-manual-bar small{color:var(--fc-muted)}.fc-manual{background:#e8eefb;color:#34508a}.fc-reminder-actions{display:inline-flex;gap:6px;flex-wrap:wrap}
     .fc-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:-4px 0 14px}.fc-chip-btn{border:1px solid var(--fc-line);border-radius:16px;padding:5px 12px;background:var(--card-bg);color:inherit;font-size:13px;line-height:1.4}.fc-chip-btn:hover{border-color:#3c7d81}.fc-chip-btn[aria-pressed=true]{background:#246570;border-color:#246570;color:#fff}.fc-chip-label{font-size:12px;color:var(--fc-muted);margin:0 2px 0 4px}.fc-chip-sep{width:1px;align-self:stretch;background:var(--fc-line);margin:0 6px}.fc-admin-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.fc-admin-bar p{margin:0;font-size:12px;color:var(--fc-muted)}.fc-admin-chip{background:#f6ede4;color:#7a4a24}
     .fc-bulk{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;margin-bottom:10px;border:1px solid #9cc7c4;border-radius:10px;background:#eef7f6}.fc-date-tag{display:inline-block;font-size:11px;border-radius:4px;padding:1px 6px;margin-right:4px}.fc-date-source{background:#edf1f2;color:#40545b}.fc-date-notify{background:#e8eefb;color:#34508a}.fc-muted{color:var(--fc-muted)}.fc-table td small{display:block;color:var(--fc-muted);margin-top:3px}.fc-table td small.fc-past{color:#98622d}.fc-presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:-6px 0 10px}.fc-shortcuts{font-size:11px;color:var(--fc-muted);margin-left:4px}
-    .fc-map{position:relative;z-index:0;height:560px;border:1px solid var(--fc-line);border-radius:12px}.fc-map.leaflet-container{background:#fff}.fc-map .leaflet-tile-pane{filter:grayscale(1);opacity:.5}.fc-pin{background:none;border:0}.fc-pin svg{display:block;filter:drop-shadow(0 1px 1px rgba(0,0,0,.4))}.fc-map-legend{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:13px;margin:4px 2px 8px}.fc-map-legend>span{display:inline-flex;align-items:center;gap:5px}.fc-map-legend small{color:var(--fc-muted)}.fc-map-popup{font-size:12px;line-height:1.6;min-width:200px;max-width:300px}.fc-map-popup .fc-pop-head{font-size:14px;font-weight:700}.fc-map-popup p{margin:2px 0}.fc-limit-form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:10px 0}.fc-limit-form label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--fc-muted);margin:0}.fc-limit-form input{width:110px;padding:5px 8px;border:1px solid var(--fc-line);border-radius:8px}.fc-limit-routes input{width:280px}.fc-limit-red td:first-child{color:#d32f2f;font-weight:700}.fc-limit-yellow td:first-child{color:#ef6c00;font-weight:700}.fc-limit-h{margin:18px 2px 6px;font-size:14px}.fc-sections{margin:8px 0}.fc-sections summary{cursor:pointer;font-size:13px}.fc-sec-unplaced td:first-child{color:#ef6c00;font-weight:700}
+    .fc-map{position:relative;z-index:0;height:560px;border:1px solid var(--fc-line);border-radius:12px}.fc-map.leaflet-container{background:#fff}.fc-map .leaflet-tile-pane{filter:grayscale(1);opacity:.5}.fc-pin{background:none;border:0}.fc-pin svg{display:block;filter:drop-shadow(0 1px 1px rgba(0,0,0,.4))}.fc-map-legend{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:13px;margin:4px 2px 8px}.fc-map-legend>span{display:inline-flex;align-items:center;gap:5px}.fc-map-legend small{color:var(--fc-muted)}.fc-map-popup{font-size:12px;line-height:1.6;min-width:200px;max-width:300px}.fc-map-popup .fc-pop-head{font-size:14px;font-weight:700}.fc-map-popup p{margin:2px 0}.fc-limit-form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:10px 0}.fc-limit-form label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--fc-muted);margin:0}.fc-limit-form input{width:110px;padding:5px 8px;border:1px solid var(--fc-line);border-radius:8px}.fc-limit-routes input{width:280px}.fc-limit-red td:first-child{color:#d32f2f;font-weight:700}.fc-limit-yellow td:first-child{color:#ef6c00;font-weight:700}.fc-limit-h{margin:18px 2px 6px;font-size:14px}.fc-sections{margin:8px 0}.fc-sections summary{cursor:pointer;font-size:13px}.fc-sec-unplaced td:first-child{color:#ef6c00;font-weight:700}.fc-road-desc-inline{white-space:pre-wrap;overflow-wrap:anywhere;max-width:560px}
     .fc-group-row th{background:#f4f8f8;color:var(--fc-ink);font-size:13px;padding:8px 12px}.fc-road-b1{background:#e5f2ef;color:#28635e}
     .fc-road-status{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}.fc-road-status>div{border:1px solid var(--fc-line);border-radius:12px;padding:14px 16px;background:var(--card-bg);min-width:0}.fc-road-status span{display:block;font-size:12px;color:var(--fc-muted)}.fc-road-status strong{display:block;font-size:16px;color:var(--fc-ink);margin-top:4px;overflow-wrap:anywhere}.fc-road-status small{display:block;color:var(--fc-muted);margin-top:4px;font-size:12px}.fc-road-stale{border-color:#e2b46b!important;background:#fff7e7!important}.fc-road-stale strong{color:#8a5a12}.fc-road-bad strong{color:#9f1d1d}.fc-road-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}.fc-road-actions a{font-size:13px;color:#1f727a}.fc-road-major{background:#fde8e8;color:#9f1d1d;font-weight:700}.fc-road-special{background:#fff2da;color:#79551e;font-weight:700}.fc-road-new{background:#e4f2ed;color:#25664e}.fc-road-unknown{background:#eceff1;color:#4f5961}.fc-road-row td small{display:block;color:var(--fc-muted);margin-top:3px}.fc-road-desc{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:var(--control-bg);border-radius:8px;padding:12px;max-height:40vh;overflow:auto}
     @media(max-width:800px){.fc-road-status{grid-template-columns:repeat(2,minmax(0,1fr))}.fc-cards{grid-template-columns:repeat(2,1fr)}.fc-grid{grid-template-columns:1fr}.fc-list{max-height:300px}.fc-hero{padding:20px;align-items:flex-start}.fc-date{display:none}.fc-toolbar input{width:100%}.fc-meta{grid-template-columns:repeat(2,1fr)}.fc-detail{padding:17px}.fc-calendar-desktop{display:none}.fc-calendar-mobile{display:block}.fc-calendar-mobile .fc-event{font-size:13px;padding:8px}.fc-month-controls{flex-wrap:wrap}.fc-tabs{width:100%}.fc-tabs button{padding:9px 11px}.fc-summary-actions .btn{white-space:normal}}
@@ -527,9 +527,12 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     if (pts.length) limitsMap.fitBounds(pts.map(s => [s.lat, s.lon]), {padding: [30, 30], maxZoom: 12});
   }
   // ---- 長期施工: zones a person pastes from public notices (RFC 0002); judged every morning and on every save
-  const ROAD_MODES = {list: '列表', map: '地圖', limits: '限高限重', works: '長期施工'};
+  const ROAD_MODES = {list: '列表', map: '地圖', limits: '限高限重', works: '長期施工', pbs: '警廣路況'};
   const modeChips = () => `<div class="fc-chips" role="group" aria-label="顯示方式"><span class="fc-chip-label">顯示</span>${Object.entries(ROAD_MODES).map(([k, v]) => chip('roadmode', k, v, roadMode === k)).join('')}</div>`;
-  let worksData = null, worksLoading = false, worksBusy = false;
+  let worksData = null, worksLoading = false, worksBusy = false, worksAll = false;
+  const relayLine = st => !st ? '' : !st.last_import
+    ? '<div class="fc-notice fc-road-stale">還沒有收到警廣資料：公司電腦的轉送程式尚未執行或尚未設定。</div>'
+    : `<div class="fc-count${st.stale ? ' fc-past' : ''}">警廣資料（公司電腦每小時轉送）：${esc(st.last_import.slice(0, 16))} 收到 ${esc(st.reports)} 筆${st.stale ? `｜已超過 ${esc(st.stale_hours)} 小時沒有更新，請確認公司電腦有開機` : ''}</div>`;
   async function loadWorks() {
     worksLoading = true;
     try { worksData = (await frappe.call({method: 'fleet_bridge.work_zones.work_zones_overview', type: 'GET'})).message; }
@@ -555,15 +558,38 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     if (worksData.error) return '<div class="fc-empty" role="alert">無法讀取長期施工資料。<button type="button" class="btn btn-xs btn-default" data-works-retry>重試</button></div>';
     if (!worksData.installed) return '<div class="fc-empty">長期施工模組尚未安裝。</div>';
     const d = worksData, src = d.sources || {};
-    const rows = d.zones.map(z => {
+    const shown = worksAll ? d.zones : d.zones.filter(z => z.permits.length || z.source !== '警廣');
+    const hidden = d.zones.length - shown.length;
+    const rows = shown.map(z => {
       const st = z.status, permits = z.permits.map(p => `<span title="${esc(p.note)}">${esc(p.permit_no)}${p.plate ? `（${esc(p.plate)}）` : ''}</span>`).join('、');
-      return `<tr class="fc-road-row"><td><span class="fc-chip ${STAGE_CLASS[st.stage] || ''}">${esc(st.stage)}</span>${impactChip(st)}<small>${esc(st.label)}</small></td><td><a href="/app/fleet-work-zone/${encodeURIComponent(z.name)}">${esc(z.title)}</a><small>${esc(z.place || '位置未填')}${z.case_no ? `｜案號 ${esc(z.case_no)}` : ''}</small></td><td>${esc(z.period || '—')}<small>${z.hours ? `每日 ${esc(z.hours)}` : '時段未公告'}${z.today ? `｜警廣通報 ${esc(z.today)}` : ''}</small></td><td>${esc(st.reason || '')}${st.note ? `<small>${esc(st.note)}</small>` : ''}</td><td>${permits || '<small>不在任何核定區段</small>'}</td></tr>`;
+      return `<tr class="fc-road-row"><td><span class="fc-chip ${STAGE_CLASS[st.stage] || ''}">${esc(st.stage)}</span>${impactChip(st)}<small>${esc(st.label)}</small></td><td><a href="/app/fleet-work-zone/${encodeURIComponent(z.name)}">${esc(z.title)}</a><small>${esc(z.place || '位置未填')}${z.case_no ? `｜案號 ${esc(z.case_no)}` : ''}${z.source === '警廣' ? `｜警廣：${esc(z.pbs_source || '')}` : ''}</small></td><td>${esc(z.period || '—')}<small>${z.hours ? `每日 ${esc(z.hours)}` : '時段未公告'}${z.today ? `｜警廣通報 ${esc(z.today)}` : ''}</small></td><td>${esc(st.reason || '')}${st.note ? `<small>${esc(st.note)}</small>` : ''}</td><td>${permits || '<small>不在任何核定區段</small>'}</td></tr>`;
     }).join('');
-    return `<div class="fc-road-actions"><a class="btn btn-sm btn-default" href="/app/fleet-work-zone/new">新增施工區</a><button type="button" class="btn btn-sm btn-default" data-works-recheck ${worksBusy ? 'disabled' : ''}>全部重新判定</button>${src.notice ? `<a href="${esc(src.notice)}" target="_blank" rel="noopener noreferrer">公路局施工路段查詢</a>` : ''}${src.award ? `<a href="${esc(src.award)}" target="_blank" rel="noopener noreferrer">決標公告</a>` : ''}${src.today ? `<a href="${esc(src.today)}" target="_blank" rel="noopener noreferrer">警廣</a>` : ''}<small class="fc-low-count">把公告文字貼進施工區，存檔時自動帶入道路、里程、日期與時段；每天 05:00 依日期重新判定，狀態改變且碰到核定區段才發通知。</small></div><div class="fc-notice">TDX 道路事件看不到為期數月的施工區，這裡補上。公告是計畫，不等於現場實況：工期內沒有當日警廣通報時顯示「今日未確認」，不代表沒有施工；公告時段以外顯示「狀態不明」，交通錐與臨時限速牌可能還在。${d.now ? `（${esc(d.now)} 判定）` : ''}</div><div class="fc-table-wrap"><table class="fc-table"><thead><tr><th>狀態</th><th>工程／位置</th><th>工期／時段</th><th>說明</th><th>相關通行證</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="fc-empty">還沒有施工區。按「新增施工區」，貼上公路局施工路段查詢或決標公告的文字。</td></tr>'}</tbody></table></div>`;
+    return `<div class="fc-road-actions"><a class="btn btn-sm btn-default" href="/app/fleet-work-zone/new">新增施工區</a><button type="button" class="btn btn-sm btn-default" data-works-recheck ${worksBusy ? 'disabled' : ''}>全部重新判定</button>${src.notice ? `<a href="${esc(src.notice)}" target="_blank" rel="noopener noreferrer">公路局施工路段查詢</a>` : ''}${src.award ? `<a href="${esc(src.award)}" target="_blank" rel="noopener noreferrer">決標公告</a>` : ''}${src.today ? `<a href="${esc(src.today)}" target="_blank" rel="noopener noreferrer">警廣</a>` : ''}<small class="fc-low-count">警廣的施工公告每小時自動匯入；也可以手動新增，貼上公告文字。每天 05:00 依日期重新判定，狀態改變且碰到核定區段才發通知。</small></div>${relayLine(d.pbs)}<div class="fc-chips" role="group" aria-label="施工區範圍"><span class="fc-chip-label">範圍</span>${chip('worksall', '0', '碰到通行證的（含手動新增）', !worksAll)}${chip('worksall', '1', `全部（${d.zones.length}）`, worksAll)}${!worksAll && hidden ? `<small class="fc-low-count">另有 ${esc(hidden)} 處警廣施工不在任何通行證核定區段</small>` : ''}</div><div class="fc-notice">TDX 道路事件看不到為期數月的施工區，這裡補上。公告是計畫，不等於現場實況：工期內沒有當日警廣通報時顯示「今日未確認」，不代表沒有施工；公告時段以外顯示「狀態不明」，交通錐與臨時限速牌可能還在。${d.now ? `（${esc(d.now)} 判定）` : ''}</div><div class="fc-table-wrap"><table class="fc-table"><thead><tr><th>狀態</th><th>工程／位置</th><th>工期／時段</th><th>說明</th><th>相關通行證</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="fc-empty">還沒有施工區。按「新增施工區」，貼上公路局施工路段查詢或決標公告的文字。</td></tr>'}</tbody></table></div>`;
+  }
+  // ---- 警廣路況: every report the office PC relays (data.gov.tw 15221), newest first
+  const PBS_KINDS = ['道路施工', '事故', '阻塞', '交通障礙', '交通管制', '號誌故障', '災變', '其他'];
+  const PBS_REGIONS = {N: '北', M: '中', S: '南', E: '東'};
+  let pbsData = null, pbsLoading = false, pbsFilter = {kind: '', region: '', q: '', on_routes: 0};
+  async function loadPbs() {
+    pbsLoading = true;
+    try { pbsData = (await frappe.call({method: 'fleet_bridge.pbs_events.pbs_overview', type: 'GET', args: pbsFilter})).message; }
+    catch (_) { pbsData = {error: true}; }
+    finally { pbsLoading = false; if (view === 'road' && roadMode === 'pbs') renderResults(); }
+  }
+  function renderPbs() {
+    if (!pbsData) { if (!pbsLoading) loadPbs(); return '<div class="fc-busy" role="status">正在讀取警廣路況…</div>'; }
+    if (pbsData.error) return '<div class="fc-empty" role="alert">無法讀取警廣路況。<button type="button" class="btn btn-xs btn-default" data-pbs-retry>重試</button></div>';
+    if (!pbsData.installed) return '<div class="fc-empty">警廣路況模組尚未安裝。</div>';
+    const d = pbsData, f = pbsFilter, counts = d.counts || {};
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const chips = `<div class="fc-chips" role="group" aria-label="警廣類別"><span class="fc-chip-label">類別</span>${chip('pbskind', '', `全部（${total}）`, !f.kind)}${PBS_KINDS.filter(k => counts[k]).map(k => chip('pbskind', k, `${k}（${counts[k]}）`, f.kind === k)).join('')}</div><div class="fc-chips" role="group" aria-label="警廣區域"><span class="fc-chip-label">區域</span>${chip('pbsregion', '', '全台', !f.region)}${Object.entries(PBS_REGIONS).map(([k, v]) => chip('pbsregion', k, v, f.region === k)).join('')}<span class="fc-chip-sep"></span>${chip('pbsroutes', f.on_routes ? '0' : '1', '只看通行證路線上的道路', !!f.on_routes)}</div><form class="fc-limit-form" data-pbs-form><label class="fc-limit-routes">搜尋（路名、地點、說明、通報單位）<input name="q" value="${esc(f.q)}" placeholder="例如 台61、梧棲、外側車道"></label><button type="submit" class="btn btn-sm btn-default">搜尋</button></form>`;
+    const rows = d.rows.map(r => `<tr class="fc-road-row"><td><span class="fc-chip ${r.kind === '道路施工' ? 'fc-road-special' : ['事故', '災變'].includes(r.kind) ? 'fc-road-major' : ''}">${esc(r.kind)}</span><small>${esc(r.happened_at)}</small></td><td>${esc(r.road_key || r.area || '—')}<small>${esc(r.road_key ? r.area : '')}${r.direction ? `｜${esc(r.direction)}` : ''}</small></td><td><div class="fc-road-desc-inline">${esc(r.comment.length > 260 ? r.comment.slice(0, 260) + '…' : r.comment)}</div>${r.zone ? `<small><a href="/app/fleet-work-zone/${encodeURIComponent(r.zone)}">已建成長期施工區</a></small>` : ''}</td><td>${esc(r.source || '—')}<small>最後列出 ${esc(r.last_seen)}</small></td></tr>`).join('');
+    return `${relayLine(d.status)}<div class="fc-notice">警察廣播電臺的即時路況（全台，民眾與各單位通報）。來源每次只提供最近更新的 1000 筆，所以由公司電腦每小時轉送累積；不在清單上不代表已排除。寫明工期的施工公告會自動建成「長期施工」並比對通行證。<a href="${esc(d.source)}" target="_blank" rel="noopener noreferrer">資料來源</a></div>${chips}<div class="fc-count">顯示 ${esc(d.rows.length)} 筆${d.rows.length >= 300 ? '（最多 300 筆，請用類別或搜尋縮小範圍）' : ''}</div><div class="fc-table-wrap"><table class="fc-table"><thead><tr><th>類別／時間</th><th>道路</th><th>路況說明</th><th>通報單位</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="fc-empty">沒有符合的路況。</td></tr>'}</tbody></table></div>`;
   }
   function renderRoad() {
     if (roadMode === 'limits') return `${modeChips()}${renderLimits()}`;
     if (roadMode === 'works') return `${modeChips()}${renderWorks()}`;
+    if (roadMode === 'pbs') return `${modeChips()}${renderPbs()}`;
     if (!roadData) {
       if (!roadLoading && !roadError) loadRoad();
       return roadError ? '<div class="fc-empty" role="alert">無法讀取道路情報。<button type="button" class="btn btn-xs btn-default" data-road-retry>重試</button>（本頁未修改任何資料）</div>' : '<div class="fc-busy" role="status">正在讀取道路情報…</div>';
@@ -617,7 +643,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     let unchanged = false;
     try {
       const r = await frappe.call({method:'fleet_bridge.road_events.road_overview', type:'GET'});
-      unchanged = background && (roadMode === 'limits' || roadMode === 'works' || (roadMode === 'map' && roadSignature(roadData) === roadSignature(r.message)));
+      unchanged = background && (roadMode === 'limits' || roadMode === 'works' || roadMode === 'pbs' || (roadMode === 'map' && roadSignature(roadData) === roadSignature(r.message)));
       roadData = r.message; roadError = false;
     } catch (e) { if (!background || !roadData) roadError = true; }
     finally {
@@ -690,6 +716,8 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     if(e.target.hasAttribute("data-show-low")){showLow=e.target.checked;renderResults();return;}if(e.target.type==='month'){if(calendar.validMonth(e.target.value)){month=e.target.value;renderResults();}else{e.target.value=month;}return;}const f=e.target.dataset.filter;if(f==='road')roadFilter=e.target.value;if(f==='kind')kind=e.target.value;if(f==='period')period=e.target.value;if(f==='category')category=e.target.value;if(f)renderResults();
   });
   root.addEventListener("submit", e => {
+    const pbsForm = e.target.closest('[data-pbs-form]');
+    if (pbsForm) { e.preventDefault(); pbsFilter = {...pbsFilter, q: (pbsForm.elements.q.value || '').trim()}; pbsData = null; renderResults(); return; }
     const form = e.target.closest('[data-limits-form]');
     if (!form) return;
     e.preventDefault();
@@ -702,6 +730,8 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
       if(g==='admin'){adminSection=v;highlighted=null;bulkSelected.clear();renderResults();return;}
       if(g==='roadclass'){roadClass=v;renderResults();return;}
       if(g==='roadmode'){roadMode=v;renderResults();return;}
+      if(g==='worksall'){worksAll=v==='1';renderResults();return;}
+      if(g==='pbskind'||g==='pbsregion'||g==='pbsroutes'){pbsFilter={...pbsFilter,[g==='pbskind'?'kind':g==='pbsregion'?'region':'on_routes']:g==='pbsroutes'?Number(v):v};pbsData=null;renderResults();return;}
       if(g==='mapall'){mapAll=!mapAll;renderResults();return;}
       if(g==='period')period=v;else if(g==='category')category=v;else if(g==='high')onlyHigh=!onlyHigh;else if(g==='low')showLow=!showLow;else if(g==='road')roadFilter=v;
       if(g==='road')renderResults();else render();
@@ -717,6 +747,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     if(b.hasAttribute('data-limits-retry')){limitsData=null;renderResults();return;}
     if(b.hasAttribute('data-works-recheck')){if(!worksBusy)recheckWorks();return;}
     if(b.hasAttribute('data-works-retry')){worksData=null;renderResults();return;}
+    if(b.hasAttribute('data-pbs-retry')){pbsData=null;renderResults();return;}
     if(b.hasAttribute('data-road-refresh')){
       if(roadRequesting)return;roadRequesting=true;b.disabled=true;
       Promise.resolve(frappe.call({method:'fleet_bridge.road_events.road_refresh',type:'POST'}))

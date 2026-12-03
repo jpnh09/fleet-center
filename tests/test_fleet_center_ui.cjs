@@ -269,6 +269,37 @@ test('works view: stages, truck impact, permits, escaping', () => {
   assert.match(ctx.w.renderRoad(), /data-works-retry/);
 });
 
+test('pbs view and works filter: relay status, kind chips, escaping, hidden 警廣 zones', () => {
+  const ctx = {console};
+  vm.createContext(ctx);
+  const roadSrc = pick('  const roadTime =', '  function showRoadEvent');
+  vm.runInContext(`${escSrc}
+    let roadData = null, roadFilter = 'current', roadQuery = '', roadClass = 'all', roadMode = 'pbs', mapAll = false, roadLoading = false, roadError = false, roadRequesting = false, view = 'road';
+    const loadRoad = () => {};
+    ${helpers.slice(helpers.indexOf('  const chip ='), helpers.indexOf('  function reminderChips'))}
+    ${roadSrc}
+    this.p = {renderRoad, set: (k, v) => { eval(k + ' = v'); }};`, ctx);
+  ctx.p.set('pbsData', {installed: true, source: 'https://data.gov.tw/dataset/15221', counts: {'道路施工': 2, '事故': 1},
+    status: {last_import: '2026-12-03 14:00:05', reports: 1000, stale: true, stale_hours: 3},
+    rows: [{uid: 'U1', kind: '道路施工', happened_at: '2026-12-03 10:00', road_key: '台61', area: '(西濱快速)-台61線', direction: '雙向', comment: '外側<b>車道</b>施工', source: '公路局', last_seen: '2026-12-03 14:00', zone: 'WZ1'}]});
+  let html = ctx.p.renderRoad();
+  assert.match(html, /data-chip="roadmode" data-value="pbs" aria-pressed="true"/);
+  assert.match(html, /全部（3）/); assert.match(html, /道路施工（2）/); assert.ok(!html.includes('交通障礙（'));
+  assert.match(html, /已超過 3 小時沒有更新/); assert.match(html, /已建成長期施工區/);
+  assert.ok(!html.includes('<b>車道</b>')); assert.match(html, /data-pbs-form/);
+  ctx.p.set('pbsData', {installed: true, source: 's', counts: {}, status: {last_import: null}, rows: []});
+  html = ctx.p.renderRoad();
+  assert.match(html, /還沒有收到警廣資料/); assert.match(html, /沒有符合的路況/);
+  ctx.p.set('roadMode', 'works');
+  ctx.p.set('worksData', {installed: true, now: 'n', sources: {}, pbs: {last_import: '2026-12-03 14:00', reports: 1000, stale: false}, zones: [
+    {name: 'Z1', title: 'A', place: '台61', period: '', hours: '', case_no: '', today: '', source: '警廣', pbs_source: '公路局', status: {stage: '施工中', label: 'x', impact: '等同封閉', reason: '', lane_pending: false, note: ''}, permits: [{permit_no: '30B0001', plate: '', note: 'n'}]},
+    {name: 'Z2', title: 'B', place: '台1', period: '', hours: '', case_no: '', today: '', source: '警廣', pbs_source: '公路局', status: {stage: '預告', label: 'y', impact: '狀態不明', reason: '', lane_pending: false, note: ''}, permits: []}]});
+  html = ctx.p.renderRoad();
+  assert.match(html, /fleet-work-zone\/Z1/); assert.ok(!html.includes('fleet-work-zone/Z2'));
+  assert.match(html, /另有 1 處警廣施工不在任何通行證核定區段/); assert.match(html, /警廣：公路局/);
+  assert.match(html, /收到 1000 筆/);
+});
+
 (async () => {
   for (const [name, fn] of queue) {
     try { await fn(); passed++; console.log('PASS ' + name); }

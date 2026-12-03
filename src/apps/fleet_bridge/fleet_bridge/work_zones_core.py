@@ -28,15 +28,22 @@ _ROAD = re.compile(rf"(?:台|臺)\s*(\d+)\s*([{_SUFFIX}])?\s*線?")
 _KM = r"(\d+(?:\.\d+)?)\s*(?:K|公里)(?:\s*\+\s*(\d+(?:\.\d+)?))?"
 _KM_RANGE = re.compile(_KM + r"\s*(?:至|到|~|-|－|—|～)\s*(?:第\s*)?" + _KM)
 _KM_ONE = re.compile(r"(?:第\s*)?" + _KM)
-_DATE = re.compile(r"(\d{2,4})\s*(?:年|/|\.|-)\s*(\d{1,2})\s*(?:月|/|\.|-)\s*(\d{1,2})\s*日?")
+_DATE = re.compile(r"(?<![\d.])(\d{2,4})\s*(?:年|/|\.|-)\s*(\d{1,2})\s*(?:月|/|\.|-)\s*(\d{1,2})\s*日?")
+# an end date without a year: 「自115年1月2日至12月31日」, 「115/12/3~1/8」
+_DATE_TAIL = re.compile(r"(?:至|到|~|－|—|-)\s*(?:\d{1,2}\s*時\s*)?(?:(\d{1,2})\s*(?:月|/)\s*)?(\d{1,2})\s*日")
 _CLOCK = r"(上午|下午|晚上|夜間|凌晨|中午)?\s*(\d{1,2})\s*(?:[:：]\s*(\d{2})|時\s*(?:(\d{1,2})\s*分)?|點\s*(?:(\d{1,2})\s*分)?)"
-_HOURS = re.compile(_CLOCK + r"\s*(?:至|到|~|-|－|—)\s*(?:翌日|隔日|次日)?\s*" + _CLOCK)
+_HOURS = re.compile(_CLOCK + r"\s*起?\s*(?:至|到|~|-|－|—)\s*(?:翌日|隔日|次日)?\s*" + _CLOCK)
+_HOURS_SHORT = re.compile(r"每日\s*(上午|下午)?\s*(\d{1,2})\s*(?:至|到|~|-|－|—)\s*(下午|晚上)?\s*(\d{1,2})\s*[時點]")
 _DIRECTION = re.compile(r"雙向|南下|北上|南向|北向|東向|西向|東行|西行|往[^\s，。；,]{1,6}方向")
 _ALL_DAY = re.compile(r"全日|全天|24\s*小時|二十四小時")
 _CASE_NO = re.compile(r"(?:標案案號|案號)\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9\-_.]{2,40})")
 _MAINTAIN = re.compile(r"維持([^，。；,;]{0,14}?)通行")
-_FULL_CLOSURE = re.compile(r"全線封閉|道路封閉|全封閉|雙向封閉|封閉道路|禁止(?:車輛)?通行|封路|改道行駛|改道通行|道路中斷")
-_REDUCED = re.compile(r"一車道|單線|單車道|單向通行|縮減|縮減車道|封閉一車道|封閉車道|佔用車道|占用車道|車道封閉|車道管制|交替通行|輪流通行")
+_FULL_CLOSURE = re.compile(r"全線封閉|道路封閉|全封閉|雙向封閉|封閉道路|禁止(?:車輛)?通行|封路|改道行駛|改道通行|道路中斷"
+                           r"|封閉主線|主線(?:雙向)?車道(?:全線)?封閉|全路段封閉|全橋封閉|鐵門關閉|全線管制封閉|管制封閉|施工封閉")
+_HELD = re.compile(r"機動管制|機動性管制|放行|管制通行|交管人員|旗手|指揮通行")
+_CONTRAFLOW = re.compile(r"封閉[東西南北]向|封閉[東西南北][上下行]線|[調撥].{0,8}雙向通行|供雙向(?:車輛)?(?:\d車道)?通行")
+_NEARBY = re.compile(r"工程車輛(?:進出|出入)|避車彎|移動性施工|移動式施工|機具進出")
+_REDUCED = re.compile(r"一車道|1車道|單線|單車道|單向通行|縮減|縮減車道|封閉一車道|封閉車道|佔用車道|占用車道|車道封閉|車道管制|交替通行|輪流通行|半半施工")
 
 STAGES = ("預告", "施工中", "今日確認", "已結束")
 TRUCK_IMPACTS = ("等同封閉", "通過時注意", "無影響", "狀態不明")
@@ -88,14 +95,59 @@ def _to_date(year, month, day):
         return None
 
 
+_CLOCK_ANY = r"(?:\d{1,2}\s*[:：]\s*\d{2}|\d{1,2}\s*時(?:\s*\d{1,2}\s*分)?)"
+_SAME_DAY = re.compile(r"\s*(?:\(.\))?\s*(?:上午|下午|晚上)?\s*" + _CLOCK_ANY + r"\s*起?\s*(?:至|到|~|-|－|—)\s*(?:翌日|隔日|次日)?"
+                       r"\s*(?:上午|下午|晚上)?\s*" + _CLOCK_ANY + r"\s*止?")
+_DAY_LIST = re.compile(r"(?:(\d{1,2})\s*月\s*)?(\d{1,2}(?:\s*[、,]\s*\d{1,2})+)\s*日")
+
+
+def _day_list_end(start, window):
+    """Last day of a list such as 「115年12月6、12、13日」 or 「115年11月30日及12月1、2、…30日」."""
+    month, last = start.month, None
+    for m in _DAY_LIST.finditer(window):
+        month = int(m.group(1)) if m.group(1) else month
+        day = int(re.split(r"\s*[、,]\s*", m.group(2))[-1])
+        try:
+            last = date(start.year + (1 if month < start.month else 0), month, day)
+        except ValueError:
+            return None
+    return last if last and last >= start else None
+
+
 def parse_dates(text):
-    """(start, end) dates from 「自115年3月2日起至115年12月11日止」 or '2026/3/2～2026/12/11'. One date → (d, None)."""
-    found = [d for d in (_to_date(*m.groups()) for m in _DATE.finditer(_norm(text))) if d]
-    if not found:
+    """(start, end) dates from 「自115年3月2日起至115年12月11日止」 or '2026/3/2～2026/12/11'. One date → (d, None).
+    An end without a year takes the start's year (「自115年1月2日至12月31日」). An end before the start by under a
+    year is read as the next year (「115/12/3~115/1/8」 is a typo for 116/1/8)."""
+    norm = _norm(text)
+    matches = [(m, _to_date(*m.groups())) for m in _DATE.finditer(norm)]
+    matches = [(m, d) for m, d in matches if d]
+    if not matches:
         return None, None
-    if len(found) == 1:
-        return found[0], None
-    return found[0], found[1]
+    first_match, start = matches[0]
+    if len(matches) == 1 and re.search(r"(?:至|到|~)\s*$", norm[:first_match.start()]):
+        return None, start  # 「時間：至119年3月1日」: only the end is given
+    end = matches[1][1] if len(matches) > 1 else None
+    after = norm[first_match.end():]
+    if end is None and (re.match(r"\s*(?:\(.\))?\s*當日", after) or _SAME_DAY.match(after)):
+        return start, start  # 「自115年12月3日當日9時起至17時止」, 「於115年12月11日09:00至17:00止」: one day
+    if end is None:
+        listed = _day_list_end(start, norm[first_match.start():first_match.end() + 100].split("每日")[0])
+        if listed:
+            return start, listed
+    if end is None:
+        tail = _DATE_TAIL.match(norm, first_match.end()) or _DATE_TAIL.search(norm[first_match.end():first_match.end() + 12])
+        if tail:
+            try:
+                end = date(start.year, int(tail.group(1) or start.month), int(tail.group(2)))
+            except ValueError:
+                end = None
+    if end and end < start:
+        try:
+            later = end.replace(year=end.year + 1) if end.year <= start.year else None
+        except ValueError:
+            later = None
+        end = later if later and (later - start).days < 400 else None
+    return start, end
 
 
 def _clock(period, hour, minute_a, minute_b, minute_c):
@@ -120,6 +172,12 @@ def parse_hours(text):
         g = match.groups()
         second_period = g[5] or (g[0] if g[0] in ("下午", "晚上") else None)
         start, end = _clock(*g[0:5]), _clock(second_period, *g[6:10])
+        if start and end and start != end:
+            return start, end
+    match = _HOURS_SHORT.search(norm)
+    if match:
+        start = _clock(match.group(1), match.group(2), None, None, None)
+        end = _clock(match.group(3) or (match.group(1) if match.group(1) == "下午" else None), match.group(4), None, None, None)
         if start and end and start != end:
             return start, end
     if _ALL_DAY.search(norm):
@@ -149,17 +207,25 @@ def lane_impact(text):
     closed = _MAINTAIN.sub(" ", norm)
     if _FULL_CLOSURE.search(closed):
         return "等同封閉", "公告寫道路封閉或禁止通行", False
-    if re.search(r"(?:最)?外側車道|慢車道|外線車道", closed):
+    if re.search(r"匝道", closed) and re.search(r"封閉", closed):
+        return "通過時注意", "匝道封閉；主線未寫封閉，請確認是否會用到這個匝道", False
+    if re.search(r"(?:最)?外側車道|慢車道|外線車道|外車道", closed):
         return "等同封閉", "封到外側車道", False
-    outer_kept = bool(re.search(r"外側|慢車道|外線", kept))
+    if _HELD.search(norm):
+        return "通過時注意", "機動管制：依現場指揮或放行時段通行", False
+    if _CONTRAFLOW.search(norm):
+        return "通過時注意", "單向封閉，調撥對向車道雙向通行", False
+    outer_kept = bool(re.search(r"外側|慢車道|外線|外車道", kept))
     outer_shoulder = bool(re.search(r"外側路肩|右側路肩", closed)) or (
         "路肩" in closed and not re.search(r"內側路肩|左側路肩", closed))
     if outer_shoulder:
         return "通過時注意", "外側路肩施工", False
-    if re.search(r"內側|內線|快車道|中央分隔|左側", closed) or outer_kept:
+    if re.search(r"內側|內線|內車道|快車道|中央分隔|左側", closed) or outer_kept:
         return "無影響", "只封內側（外側車道維持通行）" if outer_kept else "只封內側車道或內側路肩", False
     if _REDUCED.search(norm):
         return "等同封閉", "只寫縮減或維持一車道通行，沒寫哪一側；保守視為封到外側（車道待確認）", True
+    if _NEARBY.search(norm):
+        return "通過時注意", "工程車輛進出或移動式施工", False
     if kept:
         return "狀態不明", f"公告寫「維持{kept.strip()}通行」，沒寫封閉哪個車道", False
     return "狀態不明", "公告沒寫車道", False

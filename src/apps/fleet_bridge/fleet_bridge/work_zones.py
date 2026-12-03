@@ -19,9 +19,21 @@ SOURCES = {"award": "https://web.pcc.gov.tw/prkms/tender/common/basic/indexTende
            "notice": "https://www.thb.gov.tw/NewsConstructionRoad.aspx?n=353", "today": "https://www.pbs.gov.tw/"}
 
 
+SOURCE_FIELDS = [
+    _field("source_section", "來源", "Section Break", collapsible=1),
+    _field("source", "建立方式", "Select", options="人工\n警廣", default="人工", in_standard_filter=1, read_only=1),
+    _field("pbs_uid", "警廣編號", "Data", search_index=1, read_only=1),
+    _field("pbs_source", "通報單位", "Data", read_only=1),
+    _field("pbs_last_seen", "警廣最後列出（台北）", "Datetime", read_only=1),
+    _field("pbs_hash", "警廣內容指紋", "Data", hidden=1, read_only=1)]
+
+
 def install():
-    """Idempotent: the work-zone DocType (people write it; results are read-only)."""
+    """Idempotent: the work-zone DocType (people write it; results are read-only; 警廣 rows are written by the import)."""
     if frappe.db.exists("DocType", ZONE):
+        from fleet_bridge.road_events import _ensure_fields
+        _ensure_fields(ZONE, SOURCE_FIELDS)
+        frappe.db.commit()
         return
     ro = dict(read_only=1)
     frappe.get_doc(dict(doctype="DocType", name=ZONE, module="Fleet Bridge", custom=1, autoname="hash",
@@ -68,7 +80,8 @@ def install():
             _field("checked_at", "判定時間（台北）", "Datetime", **ro),
             _field("notes", "備註", "Small Text"),
             _field("notified_key", "已通知", "Data", hidden=1, **ro),
-            _field("prev_today_json", "前一次通報", "Code", hidden=1, **ro)],
+            _field("prev_today_json", "前一次通報", "Code", hidden=1, **ro),
+            *SOURCE_FIELDS],
         permissions=[dict(role="System Manager", read=1, write=1, create=1, delete=1)])).insert()
     frappe.db.commit()
 
@@ -182,7 +195,10 @@ def evaluate(name, permits=None, now=None):
                                          "status_reason": "", "permit_count": 0, "permits_json": "[]",
                                          "checked_at": _now_str()}, update_modified=False)
         return ""
-    permits = _permits({}) if permits is None else permits
+    if permits is None:
+        permits = frappe.flags.get("fleet_zone_permits")
+    if permits is None:
+        permits = _permits({})
     hits = []
     for p, lines, ranges in permits:
         note = core.zone_hits_permit(zone, lines, ranges)
@@ -195,7 +211,13 @@ def evaluate(name, permits=None, now=None):
               "status_reason": "；".join(x for x in (status["reason"], status["note"]) if x),
               "permit_count": len(hits), "permits_json": json.dumps(hits, ensure_ascii=False), "checked_at": _now_str()}
     if key and key != doc.notified_key:
-        _alert(doc, zone, day, hits)
+        batch = frappe.flags.get("fleet_zone_alerts")
+        if frappe.flags.get("fleet_zone_silent"):
+            pass  # first 警廣 import: baseline, no alerts
+        elif batch is not None:
+            batch.append((doc.name, core.zone_place(zone) or doc.title, doc.title, day, hits))
+        else:
+            _alert(doc, zone, day, hits)
     values["notified_key"] = key  # '' when ended, harmless or off-route: the next real change alerts again
     frappe.db.set_value(ZONE, name, values, update_modified=False)
     return key
@@ -226,14 +248,40 @@ def _alert(doc, zone, status, hits):
                         "description": body}).insert(ignore_permissions=True)
 
 
+def send_batch(batch, label):
+    """One summary alert for the zones that changed in one import (instead of one alert per zone)."""
+    if not batch:
+        return
+    from fleet_bridge.notification_dispatch import recipients
+    permits = sorted({h["permit_no"] for *_rest, hits in batch for h in hits})
+    title = escape_html(f"{label}：{len(batch)} 處施工影響 {len(permits)} 張通行證")
+    lines = []
+    for _name, place, title_text, status, hits in batch[:12]:
+        head = "預告" if status["stage"] == "預告" else f"曳引車{status['impact']}"
+        lines.append(f"{place}｜{head}｜{title_text}｜{'、'.join(h['permit_no'] for h in hits[:5])}"
+                     + (f" 等 {len(hits)} 張" if len(hits) > 5 else ""))
+    if len(batch) > 12:
+        lines.append(f"另有 {len(batch) - 12} 處，請看道路情報 → 長期施工")
+    body = "<br>".join(escape_html(x) for x in lines) + "<br>公告是計畫，不等於現場實況；請依核定路線與現場判斷。"
+    for user in recipients():
+        frappe.get_doc({"doctype": "Notification Log", "type": "Alert", "for_user": user, "from_user": "Administrator",
+                        "document_type": ZONE, "document_name": batch[0][0], "title": title,
+                        "description": body}).insert(ignore_permissions=True)
+
+
 def evaluate_all():
     if not frappe.db.exists("DocType", ZONE):
         return 0
     permits = _permits({})
     now = _now().replace(tzinfo=None)
     names = frappe.get_all(ZONE, pluck="name", limit_page_length=0)
-    for name in names:
-        evaluate(name, permits, now)
+    frappe.flags.fleet_zone_alerts = []
+    try:
+        for name in names:
+            evaluate(name, permits, now)
+        send_batch(frappe.flags.fleet_zone_alerts, "長期施工重新判定")
+    finally:
+        frappe.flags.fleet_zone_alerts = None
     frappe.db.commit()
     return len(names)
 
@@ -264,7 +312,7 @@ def work_zones_overview():
         "name", "title", "active", "road", "direction", "km_start", "km_end", "start_date", "end_date", "daily_start",
         "daily_end", "award_text", "case_no", "notice_impact", "notice_reason", "notice_pending", "today_date",
         "today_start", "today_end", "today_impact", "today_reason", "today_pending", "permit_count", "permits_json",
-        "checked_at", "source_url"])
+        "checked_at", "source_url", "source", "pbs_source", "pbs_last_seen"])
     zones = []
     for r in rows:
         z = {**r, "road_key": r.road}
@@ -277,10 +325,14 @@ def work_zones_overview():
                       "hours": f"{r.daily_start}–{r.daily_end}" if r.daily_start and r.daily_end else "",
                       "case_no": r.case_no or "", "today": str(r.today_date) if r.today_date else "",
                       "status": status, "permits": json.loads(r.permits_json or "[]"),
-                      "checked_at": str(r.checked_at)[:16] if r.checked_at else None, "source_url": r.source_url or ""})
+                      "checked_at": str(r.checked_at)[:16] if r.checked_at else None, "source_url": r.source_url or "",
+                      "source": r.source or "人工", "pbs_source": r.pbs_source or "",
+                      "pbs_last_seen": str(r.pbs_last_seen)[:16] if r.pbs_last_seen else ""})
     order = {"今日確認": 0, "施工中": 1, "預告": 2, "已結束": 3, "未啟用": 4}
     zones.sort(key=lambda z: (order.get(z["status"]["stage"], 9), -len(z["permits"])))
-    return {"installed": True, "zones": zones, "sources": SOURCES, "now": now.strftime("%Y-%m-%d %H:%M")}
+    from fleet_bridge.pbs_events import feed_status
+    return {"installed": True, "zones": zones, "sources": SOURCES, "now": now.strftime("%Y-%m-%d %H:%M"),
+            "pbs": feed_status()}
 
 
 @frappe.whitelist(methods=["POST"])
