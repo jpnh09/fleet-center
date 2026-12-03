@@ -24,6 +24,8 @@ src/apps/fleet_bridge/
     priorities.py, vehicle_notes.py, profile.py, api.py, events.py, setup.py
     road_events.py         TDX 道路情報：排程、同步、狀態比對、通知、儀表板 API
     road_events_core.py    道路事件純邏輯（不依賴 Frappe，可離線測試）
+    road_limits.py, limits_core.py   省道限高限重、通行證核定區段比對
+    work_zones.py, work_zones_core.py  長期施工區：貼上公告、合成狀態、碰到核定區段時通知
     gov_gateway.py         ERP 端呼叫出口代理的用戶端
     fleet_bridge/page/fleet_center/  車隊首頁（車籍總覽、日期提醒、行事曆、道路情報）
   egress/gov_egress.py     政府 API 專用出口代理（只用 Python 標準函式庫）
@@ -70,6 +72,23 @@ tests/                     離線單元測試
 - 這是標誌清單，不是實測淨高；限制值不明或沒有列出的地方都不代表可以通過，仍須依通行證核定路線與現場確認。
 - 測試資料 `tests/fixtures/thb_*_sample_big5.csv` 是上述開放資料的少數幾列（原始 Big5 編碼）。
 
+## 長期施工區
+
+TDX 道路事件看不到省道上為期數月的施工區（例如「台61線雙向214K至216K+400，每日8時至17時，維持一車道通行」）。道路情報分頁的「長期施工」用三個公開來源補上（提案見 `docs/rfc/0002-long-term-work-zones.md`）：
+
+| 階段 | 來源 | 存檔時帶入 |
+|---|---|---|
+| 預告 | 政府電子採購網決標公告 | 案號、道路；工程名稱有寫里程時帶入里程 |
+| 施工中 | 公路局「施工路段查詢」 | 道路、方向、里程範圍、起訖日期（民國或西元）、每日時段、車道寫法 |
+| 今日確認 | 警察廣播電臺當日通報 | 當日時段與車道；只在通報當天有效，也不會縮小施工區範圍 |
+
+- 三個來源都是使用者用瀏覽器查到後貼上文字，伺服器不新增任何對外連線。人工填的欄位優先；之後貼上新的公告（例如工期延長）會更新由公告帶入的欄位。
+- 曳引車判定沿用道路事件的車道規則：封到外側車道、道路封閉＝等同封閉；只有外側路肩＝通過時注意；只封內側＝無影響。只寫「維持一車道通行」而沒寫哪一側，保守視為封到外側，並標「車道待確認」。
+- 寧可標「不明」也不標「沒事」：工期內沒有當日警廣通報時顯示「施工中（今日未確認）」；公告時段以外顯示「狀態不明」（交通錐與臨時限速牌可能還在）；過了公告工期顯示「已過公告工期」，不寫已撤離。
+- 與通行證比對沿用核定區段的里程換算（含前後 1 公里）；施工區沒有里程、或那條路是整條檢查時，一律算有關。
+- 每天 05:00（台北）依日期重新判定一次，存檔施工區或通行證時也會重新判定。只有「階段、曳引車判定、車道待確認、相關通行證」改變時才發站內通知；判定用時段內的結果，所以不會在每天收工時來回通知。
+- 尚未做：發車前 60 分鐘自動重新比對（需要排定發車時間的資料）、自動抓取任何一個來源（每個新來源都要先經擁有者同意加入出口代理白名單）。
+
 ## 車隊首頁（桌面）
 
 - 日期提醒：篩選條件以標籤顯示；「證件／記錄日期」與「預定通知（台北）」分欄；設定通知時間可一鍵選「到期前 30／14／7 天」（早上 08:30），並可勾選多筆一次設定或清除（逐筆經原有的稽核端點寫入，沒有日期的會先排除，結果逐筆回報）。
@@ -97,6 +116,8 @@ cp -r /path/to/this/repo/src/apps/fleet_bridge apps/
 bench --site <site> install-app fleet_bridge
 bench --site <site> execute fleet_bridge.dashboard.install_workspace   # 車隊管理工作區與提醒相關 DocType
 bench --site <site> execute fleet_bridge.road_events.install           # 道路情報 DocType 與排程
+bench --site <site> execute fleet_bridge.road_limits.install           # 限高限重、通行證核定路線
+bench --site <site> execute fleet_bridge.work_zones.install            # 長期施工區（裝在 road_limits 之後）
 ```
 
 `gov-egress` 以同一個映像執行 `python3 -I apps/fleet_bridge/egress/gov_egress.py`，ERP 端預設連 `http://gov-egress:8080`（見 `gov_gateway.py`）。
@@ -108,6 +129,8 @@ python -I tests/test_road_events_core.py
 python -I tests/test_gov_egress.py
 python -I tests/test_vehicle_access.py
 python -I tests/test_limits_core.py
+python -I tests/test_work_zones_core.py
+python -I tests/test_work_zones.py
 node tests/test_fleet_center_ui.cjs        # 車隊首頁的日期計算、提醒表格、批次設定、道路分組與地圖標點
 ```
 

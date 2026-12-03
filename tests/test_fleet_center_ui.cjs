@@ -238,6 +238,37 @@ test('limits view: import status, form, results, escaping', () => {
   assert.match(html, /里程牌（公路局）｜換算區段用/); assert.match(html, /href="k"[^>]*>下載里程牌 CSV/);
 });
 
+test('works view: stages, truck impact, permits, escaping', () => {
+  const ctx = {console};
+  vm.createContext(ctx);
+  const roadSrc = pick('  const roadTime =', '  function showRoadEvent');
+  vm.runInContext(`${escSrc}
+    let roadData = null, roadFilter = 'current', roadQuery = '', roadClass = 'all', roadMode = 'works', mapAll = false, roadLoading = false, roadError = false, roadRequesting = false, view = 'road';
+    const loadRoad = () => {};
+    ${helpers.slice(helpers.indexOf('  const chip ='), helpers.indexOf('  function reminderChips'))}
+    ${roadSrc}
+    this.w = {renderRoad, set: (k, v) => { eval(k + ' = v'); }};`, ctx);
+  ctx.w.set('worksData', {installed: true, now: '2026-06-01 10:00', sources: {notice: 'https://www.thb.gov.tw/x', award: 'a', today: 't'}, zones: []});
+  let html = ctx.w.renderRoad();
+  assert.match(html, /data-chip="roadmode" data-value="works" aria-pressed="true"/);
+  assert.match(html, /還沒有施工區/); assert.match(html, /href="\/app\/fleet-work-zone\/new"/); assert.match(html, /data-works-recheck/);
+  ctx.w.set('worksData', {installed: true, now: '2026-06-01 10:00', sources: {}, zones: [
+    {name: 'Z1', title: '台61線<b>改善</b>工程', place: '台61 雙向 214–216.4K', period: '2026-03-02 – 2026-12-11', hours: '08:00–17:00', case_no: '114070090', today: '',
+     status: {stage: '施工中', label: '施工中（今日未確認）', impact: '等同封閉', reason: '只寫維持一車道', lane_pending: true, note: '今日沒有警廣通報，不可視為無施工'},
+     permits: [{name: 'P1', permit_no: '30B0001', plate: 'TRK-0001', note: '與核定區段 199–231K 重疊'}]},
+    {name: 'Z2', title: '標誌架工程', place: '', period: '', hours: '', case_no: '', today: '',
+     status: {stage: '預告', label: '預告：已決標', impact: '狀態不明', reason: '', lane_pending: false, note: ''}, permits: []}]});
+  html = ctx.w.renderRoad();
+  assert.match(html, /fc-road-special">施工中/); assert.match(html, /曳引車：等同封閉（車道待確認）/);
+  assert.match(html, /30B0001（TRK-0001）/); assert.match(html, /title="與核定區段 199–231K 重疊"/);
+  assert.match(html, /案號 114070090/); assert.match(html, /每日 08:00–17:00/);
+  assert.match(html, /位置未填/); assert.match(html, /時段未公告/); assert.match(html, /不在任何核定區段/);
+  assert.ok(!html.includes('<b>改善</b>'));
+  assert.ok(!/預告[^<]*<\/span><span class="fc-chip[^"]*">曳引車/.test(html));   // a preview shows no truck verdict
+  ctx.w.set('worksData', {error: true});
+  assert.match(ctx.w.renderRoad(), /data-works-retry/);
+});
+
 (async () => {
   for (const [name, fn] of queue) {
     try { await fn(); passed++; console.log('PASS ' + name); }

@@ -80,7 +80,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     roadFilter = ["current","truck","major","latest","unknown","ended"].includes(saved.roadFilter) ? saved.roadFilter : "current",
     roadQuery = typeof saved.roadQuery === "string" ? saved.roadQuery : "",
     roadClass = ["all","國道","省道","b1"].includes(saved.roadClass) ? saved.roadClass : "all",
-    roadMode = ["map","limits"].includes(saved.roadMode) ? saved.roadMode : "list", mapAll = saved.mapAll === true,
+    roadMode = ["map","limits","works"].includes(saved.roadMode) ? saved.roadMode : "list", mapAll = saved.mapAll === true,
     roadData = null, roadLoading = false, roadError = false, roadRequesting = false,
     query = typeof saved.query === "string" ? saved.query : "",
     kind = labels[saved.kind] ? saved.kind : "", period = ["all","7","30","60","90","past"].includes(saved.period) ? saved.period : "all",
@@ -526,8 +526,44 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     }
     if (pts.length) limitsMap.fitBounds(pts.map(s => [s.lat, s.lon]), {padding: [30, 30], maxZoom: 12});
   }
+  // ---- 長期施工: zones a person pastes from public notices (RFC 0002); judged every morning and on every save
+  const ROAD_MODES = {list: '列表', map: '地圖', limits: '限高限重', works: '長期施工'};
+  const modeChips = () => `<div class="fc-chips" role="group" aria-label="顯示方式"><span class="fc-chip-label">顯示</span>${Object.entries(ROAD_MODES).map(([k, v]) => chip('roadmode', k, v, roadMode === k)).join('')}</div>`;
+  let worksData = null, worksLoading = false, worksBusy = false;
+  async function loadWorks() {
+    worksLoading = true;
+    try { worksData = (await frappe.call({method: 'fleet_bridge.work_zones.work_zones_overview', type: 'GET'})).message; }
+    catch (_) { worksData = {error: true}; }
+    finally { worksLoading = false; if (view === 'road' && roadMode === 'works') renderResults(); }
+  }
+  async function recheckWorks() {
+    worksBusy = true; renderResults();
+    try {
+      const r = (await frappe.call({method: 'fleet_bridge.work_zones.recheck_zones'})).message;
+      frappe.show_alert({message: `已重新判定 ${r.checked} 個施工區`, indicator: 'green'});
+      worksData = null;
+    } catch (_) { /* message shown by frappe */ }
+    finally { worksBusy = false; renderResults(); }
+  }
+  const STAGE_CLASS = {'今日確認': 'fc-road-major', '施工中': 'fc-road-special', '預告': 'fc-road-new', '已結束': '', '未啟用': ''};
+  const impactChip = (st) => !st.impact || ['預告', '已結束', '未啟用'].includes(st.stage) ? ''
+    : st.impact === '等同封閉' ? `<span class="fc-chip fc-road-major">曳引車：等同封閉${st.lane_pending ? '（車道待確認）' : ''}</span>`
+    : st.impact === '通過時注意' ? '<span class="fc-chip fc-road-special">曳引車：通過時注意</span>'
+    : st.impact === '狀態不明' ? '<span class="fc-chip fc-road-unknown">曳引車：狀態不明</span>' : `<span class="fc-chip">曳引車：${esc(st.impact)}</span>`;
+  function renderWorks() {
+    if (!worksData) { if (!worksLoading) loadWorks(); return '<div class="fc-busy" role="status">正在讀取長期施工資料…</div>'; }
+    if (worksData.error) return '<div class="fc-empty" role="alert">無法讀取長期施工資料。<button type="button" class="btn btn-xs btn-default" data-works-retry>重試</button></div>';
+    if (!worksData.installed) return '<div class="fc-empty">長期施工模組尚未安裝。</div>';
+    const d = worksData, src = d.sources || {};
+    const rows = d.zones.map(z => {
+      const st = z.status, permits = z.permits.map(p => `<span title="${esc(p.note)}">${esc(p.permit_no)}${p.plate ? `（${esc(p.plate)}）` : ''}</span>`).join('、');
+      return `<tr class="fc-road-row"><td><span class="fc-chip ${STAGE_CLASS[st.stage] || ''}">${esc(st.stage)}</span>${impactChip(st)}<small>${esc(st.label)}</small></td><td><a href="/app/fleet-work-zone/${encodeURIComponent(z.name)}">${esc(z.title)}</a><small>${esc(z.place || '位置未填')}${z.case_no ? `｜案號 ${esc(z.case_no)}` : ''}</small></td><td>${esc(z.period || '—')}<small>${z.hours ? `每日 ${esc(z.hours)}` : '時段未公告'}${z.today ? `｜警廣通報 ${esc(z.today)}` : ''}</small></td><td>${esc(st.reason || '')}${st.note ? `<small>${esc(st.note)}</small>` : ''}</td><td>${permits || '<small>不在任何核定區段</small>'}</td></tr>`;
+    }).join('');
+    return `<div class="fc-road-actions"><a class="btn btn-sm btn-default" href="/app/fleet-work-zone/new">新增施工區</a><button type="button" class="btn btn-sm btn-default" data-works-recheck ${worksBusy ? 'disabled' : ''}>全部重新判定</button>${src.notice ? `<a href="${esc(src.notice)}" target="_blank" rel="noopener noreferrer">公路局施工路段查詢</a>` : ''}${src.award ? `<a href="${esc(src.award)}" target="_blank" rel="noopener noreferrer">決標公告</a>` : ''}${src.today ? `<a href="${esc(src.today)}" target="_blank" rel="noopener noreferrer">警廣</a>` : ''}<small class="fc-low-count">把公告文字貼進施工區，存檔時自動帶入道路、里程、日期與時段；每天 05:00 依日期重新判定，狀態改變且碰到核定區段才發通知。</small></div><div class="fc-notice">TDX 道路事件看不到為期數月的施工區，這裡補上。公告是計畫，不等於現場實況：工期內沒有當日警廣通報時顯示「今日未確認」，不代表沒有施工；公告時段以外顯示「狀態不明」，交通錐與臨時限速牌可能還在。${d.now ? `（${esc(d.now)} 判定）` : ''}</div><div class="fc-table-wrap"><table class="fc-table"><thead><tr><th>狀態</th><th>工程／位置</th><th>工期／時段</th><th>說明</th><th>相關通行證</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="fc-empty">還沒有施工區。按「新增施工區」，貼上公路局施工路段查詢或決標公告的文字。</td></tr>'}</tbody></table></div>`;
+  }
   function renderRoad() {
-    if (roadMode === 'limits') return `<div class="fc-chips" role="group" aria-label="顯示方式"><span class="fc-chip-label">顯示</span>${chip('roadmode','list','列表',false)}${chip('roadmode','map','地圖',false)}${chip('roadmode','limits','限高限重',true)}</div>${renderLimits()}`;
+    if (roadMode === 'limits') return `${modeChips()}${renderLimits()}`;
+    if (roadMode === 'works') return `${modeChips()}${renderWorks()}`;
     if (!roadData) {
       if (!roadLoading && !roadError) loadRoad();
       return roadError ? '<div class="fc-empty" role="alert">無法讀取道路情報。<button type="button" class="btn btn-xs btn-default" data-road-retry>重試</button>（本頁未修改任何資料）</div>' : '<div class="fc-busy" role="status">正在讀取道路情報…</div>';
@@ -552,7 +588,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
       unknown:d.unknown.length, ended:d.ended.length};
     const scope = roadFilter === 'unknown' ? d.unknown : roadFilter === 'ended' ? d.ended : d.active;
     const classCounts = {all:scope.length, 國道:scope.filter(e=>e.road_class==='國道').length, 省道:scope.filter(e=>e.road_class==='省道').length, b1:scope.filter(e=>e.permit_route).length};
-    const chips = `<div class="fc-chips" role="group" aria-label="道路類別"><span class="fc-chip-label">道路</span>${Object.entries({all:'全部',國道:'國道',省道:'省道',b1:'B1 授權路線'}).map(([k,v])=>chip('roadclass',k,`${v}（${classCounts[k]}）`,roadClass===k)).join('')}</div><div class="fc-chips" role="group" aria-label="顯示方式"><span class="fc-chip-label">顯示</span>${chip('roadmode','list','列表',roadMode==='list')}${chip('roadmode','map','地圖',roadMode==='map')}${chip('roadmode','limits','限高限重',roadMode==='limits')}</div><div class="fc-chips" role="group" aria-label="道路事件範圍"><span class="fc-chip-label">範圍</span>${Object.entries(ROAD_FILTERS).map(([k,v])=>chip('road',k,`${v}（${counts[k]}）`,roadFilter===k)).join('')}</div>`;
+    const chips = `<div class="fc-chips" role="group" aria-label="道路類別"><span class="fc-chip-label">道路</span>${Object.entries({all:'全部',國道:'國道',省道:'省道',b1:'B1 授權路線'}).map(([k,v])=>chip('roadclass',k,`${v}（${classCounts[k]}）`,roadClass===k)).join('')}</div>${modeChips()}<div class="fc-chips" role="group" aria-label="道路事件範圍"><span class="fc-chip-label">範圍</span>${Object.entries(ROAD_FILTERS).map(([k,v])=>chip('road',k,`${v}（${counts[k]}）`,roadFilter===k)).join('')}</div>`;
     const b1Note = roadClass === 'b1' ? `<div class="fc-notice">B1 授權路線：${esc(d.b1?.route_count ?? 0)} 條省道${d.b1?.includes_freeway?'＋國道（不含超長類別）':''}，以整條路線比對；是否落在授權區段內請依通行證核對（滑鼠移到 B1 標籤可看區段）。台1線與台74甲線叉路口人行陸橋限高 4.1 公尺、禁行。清單可在「道路情報設定」修改。</div>` : '';
     return `${status}${actions}${chips}${b1Note}<div class="fc-notice">${esc(d.notice)}重大管制判定：${esc(d.major_rule)}。</div><div class="fc-count">${list.length} 筆 · 目前事件 ${d.active.length} · 狀態不明（近 7 日）${d.unknown.length} · 已結束（近 2 日）${d.ended.length}</div>${roadMode === 'map' ? (() => { const pts = mapPoints(list), n = k => pts.filter(p => p.kind === k).length, missing = list.length - pts.length;
       return `<div class="fc-map-legend"><span>${pinSvg('closed', 18)}曳引車等同封閉 <b>${n('closed')}</b></span><span>${pinSvg('caution', 18)}通過時注意 <b>${n('caution')}</b></span>${n('other') ? chip('mapall', '1', `顯示其他事件（${n('other')}）`, mapAll) : ''}<small>${!n('closed') && !n('caution') ? '這個條件沒有影響曳引車的事件。' : ''}${missing ? `${missing} 筆沒有座標，請看列表。` : ''}點圖示看說明。</small></div><div class="fc-map" data-road-map role="region" aria-label="道路事件地圖"></div>`; })() : `<div class="fc-table-wrap"><table class="fc-table"><thead><tr><th>狀態</th><th>道路／位置</th><th>事件</th><th>管制方式</th><th>時間（台北）</th></tr></thead><tbody>${rows||'<tr><td colspan="5" class="fc-empty">這個條件沒有道路事件。</td></tr>'}</tbody></table></div>`}`;
@@ -581,7 +617,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     let unchanged = false;
     try {
       const r = await frappe.call({method:'fleet_bridge.road_events.road_overview', type:'GET'});
-      unchanged = background && (roadMode === 'limits' || (roadMode === 'map' && roadSignature(roadData) === roadSignature(r.message)));
+      unchanged = background && (roadMode === 'limits' || roadMode === 'works' || (roadMode === 'map' && roadSignature(roadData) === roadSignature(r.message)));
       roadData = r.message; roadError = false;
     } catch (e) { if (!background || !roadData) roadError = true; }
     finally {
@@ -679,6 +715,8 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     if(b.dataset.permitResult){showPermitResult(b.dataset.permitResult);return;}
     if(b.hasAttribute('data-permits-recheck')){if(!limitsBusy)recheckPermits();return;}
     if(b.hasAttribute('data-limits-retry')){limitsData=null;renderResults();return;}
+    if(b.hasAttribute('data-works-recheck')){if(!worksBusy)recheckWorks();return;}
+    if(b.hasAttribute('data-works-retry')){worksData=null;renderResults();return;}
     if(b.hasAttribute('data-road-refresh')){
       if(roadRequesting)return;roadRequesting=true;b.disabled=true;
       Promise.resolve(frappe.call({method:'fleet_bridge.road_events.road_refresh',type:'POST'}))
@@ -781,7 +819,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
       data=r.message; month=month||data.today.slice(0,7);
       for (const id of [...bulkSelected]) if (!data.reminders.some(x=>x.record_id===id)) bulkSelected.delete(id);
       const searchFocused = document.activeElement === content.querySelector('input[type=search]');
-      if(background && view === 'road' && (roadMode === 'map' || roadMode === 'limits')) {
+      if(background && view === 'road' && roadMode !== 'list') {
         // keep the map as it is; road data refreshes on its own and redraws only when events change
       } else if(background && searchFocused) {
         renderResults();

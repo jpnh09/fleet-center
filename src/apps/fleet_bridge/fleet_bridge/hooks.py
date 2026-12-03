@@ -7,11 +7,15 @@ app_license = "MIT"
 required_apps = ["frappe", "erpnext", "vsd_fleet_ms"]
 after_install = "fleet_bridge.setup.install"
 scheduler_events = {"cron": {"* * * * *": ["fleet_bridge.notification_dispatch.run",
-                                             "fleet_bridge.road_events.scheduler_tick"]}}
+                                             "fleet_bridge.road_events.scheduler_tick",
+                                             "fleet_bridge.work_zones.scheduler_tick"]}}
 doc_events = {
     "Fleet Road Info Settings": {"validate": "fleet_bridge.road_events.validate_settings"},
     "Fleet Permit Route": {"validate": "fleet_bridge.road_limits.validate_permit",
-                           "on_update": "fleet_bridge.road_limits.permit_on_update"},
+                           "on_update": ["fleet_bridge.road_limits.permit_on_update",
+                                         "fleet_bridge.work_zones.permit_changed"]},
+    "Fleet Work Zone": {"validate": "fleet_bridge.work_zones.validate_zone",
+                        "on_update": "fleet_bridge.work_zones.zone_on_update"},
     "Fleet Road Event Dispatch": {
         "before_insert": "fleet_bridge.events.guard_log_insert",
         "validate": "fleet_bridge.events.guard_log_update",
