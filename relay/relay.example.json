@@ -1,0 +1,4 @@
+{
+  "target": "pbs-relay@your-server.example",
+  "key": "C:/Users/you/.ssh/fleet-pbs-relay/id_ed25519"
+}

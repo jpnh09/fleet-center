@@ -7,3 +7,4 @@ __pycache__/
 *.pem
 site_config.json
 common_site_config.json
+relay/relay.json
