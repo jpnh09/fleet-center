@@ -229,7 +229,11 @@ def install():
         _field("city_weekdays", "縣市事件更新星期", "Data", default=core.DEFAULT_CITY_DAYS,
                description="縣市資料不必每輪都抓，例如 一,三,五（週六日不抓）。這些日子按「手動更新」也會一併更新縣市。"),
         _field("city_times", "縣市事件更新時間（台北）", "Data", default=core.DEFAULT_CITY_TIMES,
-               description="例如 05:30。只在上面勾選的星期執行。")])
+               description="例如 05:30。只在上面勾選的星期執行。"),
+        _field("big_road_section", "只看大型道路", "Section Break"),
+        _field("big_city_roads", "也要看的市區大路", "Small Text",
+               description="縣市事件與警廣路況只留國道、省道（台X線）、快速道路、縣道與名稱有「大道」的路；巷弄與一般街道不列、"
+                           "不通知。其他夠大的市區道路寫在這裡（以頓號、逗號或換行分隔），例如：環中路、中清路。")])
     _relabel(SETTINGS, "schedule_times", "國道更新時間（台北）",
              "國道即時事件的更新時間，以逗號分隔，例如 05:30,11:30,17:30,22:30。省道、縣市各有自己的時間（見下方）。")
     # A Single DocType does not apply field defaults until someone saves the form; write them once.
@@ -938,8 +942,8 @@ def run_sync(run_name):
                 frappe.db.commit()
                 notified = 0
             else:
-                notified = _notify_major(_pending_major(), run_name)
-                _notify_caution(_pending_caution(), run_name)
+                notified = _notify_major(_skip_small_roads(_pending_major(), "notified_major_fingerprint"), run_name)
+                _notify_caution(_skip_small_roads(_pending_caution(), "notified_caution_fingerprint"), run_name)
         except Exception:
             # Import outcome stands; unsent alerts stay pending (notified fingerprint not set) for the next run.
             frappe.db.rollback()
@@ -1079,6 +1083,9 @@ def road_overview():
                              fields=EVENT_FIELDS, order_by="missing_since desc", limit_page_length=300)
     ended = frappe.get_all(EVENT, filters={"status": "已結束", "last_change_at": [">=", ended_since]},
                            fields=EVENT_FIELDS, order_by="last_change_at desc", limit_page_length=100)
+    big = core.big_road_names(settings.get("big_city_roads"))
+    lists = [_big_roads_only(rows, big) for rows in (active, unknown, ended)]
+    (active, small), (unknown, _s2), (ended, _s3) = lists
     routes = core.parse_permit_routes(settings.get("b1_routes") or core.DEFAULT_B1_ROUTES)
     includes_freeway = bool(settings.get("b1_includes_freeway"))
     for row in active + unknown + ended:
@@ -1098,9 +1105,34 @@ def road_overview():
             "runs": _plain(runs), "active": _plain(active), "unknown": _plain(unknown), "ended": _plain(ended),
             "major_rule": core.MAJOR_RULE, "notice": NOTICE, "as_of": now.strftime("%Y-%m-%d %H:%M:%S"),
             "b1": {"route_count": len(routes), "includes_freeway": includes_freeway},
+            "small_road_hidden": small, "big_city_roads": big,
             "lane_table": _plain([frappe.db.get_value(LANE_TABLE, "freeway", ["refreshed_at", "vd_count", "point_count"],
                                                       as_dict=True) or {}])[0] if frappe.db.exists("DocType", LANE_TABLE) else {},
             "cooldown_minutes": settings.manual_cooldown_minutes or 15}
+
+
+def _small_city_event(row, big):
+    """A city-feed event on a lane or ordinary street (owner: big roads only). Freeway/highway feeds always count."""
+    return (row.get("feed") or "").startswith("city") and not core.on_big_road(
+        (row.get("road"), row.get("location_text")), big)
+
+
+def _big_roads_only(rows, big):
+    kept = [r for r in rows if not _small_city_event(r, big)]
+    return kept, len(rows) - len(kept)
+
+
+def _skip_small_roads(names, field):
+    """Drop city events on small roads from an alert list; mark them notified (silently) so they stay quiet."""
+    if not names:
+        return names
+    big = core.big_road_names(frappe.db.get_single_value(SETTINGS, "big_city_roads"))
+    rows = frappe.get_all(EVENT, filters={"name": ["in", names], "feed": ["like", "city%"]},
+                          fields=["name", "feed", "road", "location_text", field.replace("notified_", "")])
+    small = {r.name: r for r in rows if _small_city_event(r, big)}
+    for name, row in small.items():
+        frappe.db.set_value(EVENT, name, field, row[field.replace("notified_", "")], update_modified=False)
+    return [n for n in names if n not in small]
 
 
 def _city_schedule_label(settings):

@@ -1,6 +1,6 @@
 """Offline checks for TDX road-event rules (normalising, identity, state, schedule, budget).
 
-Run: python -I tests/test_road_events_core.py   (from the repository root)
+Run: python -I tests/test_road_events_core.py   (from D:\\Sandbox\\fleet-trailer-support)
 """
 import sys
 import unittest
@@ -311,6 +311,27 @@ class MapPointTests(unittest.TestCase):
         self.assertIsNone(core.parse_point("POINT(0 0)"))
         self.assertIsNone(core.parse_point(""))
         self.assertIsNone(core.parse_point(None))
+
+
+class BigRoadTests(unittest.TestCase):
+    def test_big_roads(self):
+        for text in ("(西濱快速)-台61線", "中山高速公路-國道１號", "雙向台74銜接 國1 北上", "往台17線北", "臺1線",
+                     "大中快速道路 西向", "縣道135", "台61線214K+102高架橋(154線跨越橋)", "台灣大道 往東海方向",
+                     "南港聯絡道往國3.車多", "台1丙"):
+            self.assertTrue(core.on_big_road([text]), text)
+
+    def test_small_roads(self):
+        for text in ("岡燕路599號(加油站)前", "河南路往經貿路方向過甘肅路", ".重陽路四段40~60號.國道客運下乘客",
+                     "大中二路東向往高速公路入口", "3台小客車", "台1小客車事故", "中正北路111號前", "", None):
+            self.assertFalse(core.on_big_road([text]), text)
+
+    def test_owner_names(self):
+        names = core.big_road_names("環中路、中清路, 五權西路\n文心路 ")
+        self.assertEqual(names, ["環中路", "中清路", "五權西路", "文心路"])
+        self.assertTrue(core.on_big_road(["環中路往台灣大道方向"], names))
+        self.assertTrue(core.on_big_road(["臺中市", "文心路三段"], names))
+        self.assertFalse(core.on_big_road(["崇德路往五權路方向"], names))
+        self.assertEqual(core.big_road_names(None), [])
 
 
 if __name__ == "__main__":

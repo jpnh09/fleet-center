@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Forced command of the pbs-relay SSH key (installed as /usr/local/sbin/fleet-pbs-ingest, root 0755,
+# run through sudo with no arguments). Reads gzip JSON on stdin (the 警廣即時路況 feed from the office PC), checks it,
+# hands it to bench execute fleet_bridge.pbs_events.import_file and prints one summary line. Never takes arguments.
+set -euo pipefail
+umask 077
+[ $# -eq 0 ] || { echo "no arguments allowed" >&2; exit 64; }
+# edit these three for your server
+R=/opt/fleet              # folder holding compose.json
+PROJECT=fleet             # docker compose project name
+SITE=site1.local          # Frappe site
+LOG=/var/log/fleet-pbs-ingest.log
+MAX_GZ=4194304
+MAX_JSON=8388608
+dc() { docker compose -p $PROJECT -f $R/compose.json "$@"; }
+note() {
+  printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >> "$LOG"
+  if [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt 1048576 ]; then tail -n 2000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; fi
+}
+exec 9>/run/fleet-pbs-ingest.lock
+flock -n 9 || { note "busy"; echo "busy: another import is running" >&2; exit 75; }
+work=$(mktemp -d /var/tmp/fleet-pbs.XXXXXX)
+name=""
+cleanup() {
+  rm -rf "$work"
+  [ -n "$name" ] && dc exec -T backend rm -f "/tmp/$name" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+head -c $((MAX_GZ + 1)) > "$work/in.gz"
+size=$(stat -c %s "$work/in.gz")
+[ "$size" -le $MAX_GZ ] || { note "reject too-large gz=$size"; echo "payload too large" >&2; exit 65; }
+gzip -t "$work/in.gz" 2>/dev/null || { note "reject not-gzip gz=$size"; echo "payload is not gzip" >&2; exit 65; }
+gzip -dc "$work/in.gz" | head -c $((MAX_JSON + 1)) > "$work/feed.json" || true
+[ "$(stat -c %s "$work/feed.json")" -le $MAX_JSON ] || { note "reject too-large json"; echo "json too large" >&2; exit 65; }
+python3 -I - "$work/feed.json" <<'PY' || { note "reject bad-json gz=$size"; echo "not the 警廣 feed" >&2; exit 65; }
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+rows = data.get("result") if isinstance(data, dict) else None
+assert isinstance(rows, list) and 50 <= len(rows) <= 5000, "result list size"
+assert all(isinstance(r, dict) and isinstance(r.get("UID", ""), str) for r in rows), "row shape"
+PY
+
+name="fleet-pbs-$(date -u +%Y%m%dT%H%M%S)-$$.json"
+dc exec -T backend bash -c 'umask 077; cat > "/tmp/$1"' _ "$name" < "$work/feed.json"
+set +e
+out=$(timeout 540 docker compose -p $PROJECT -f $R/compose.json exec -T backend \
+  bench --site $SITE execute fleet_bridge.pbs_events.import_file --kwargs "{\"path\": \"/tmp/$name\"}" 2>&1)
+rc=$?
+set -e
+summary=$(printf '%s\n' "$out" | tail -n 1 | tr -d '\r' | cut -c1-400)
+note "rc=$rc gz=$size $summary"
+if [ $rc -ne 0 ]; then
+  printf '%s\n' "$out" | tail -n 5 >&2
+  exit 70
+fi
+printf '%s\n' "$summary"

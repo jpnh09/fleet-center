@@ -24,9 +24,13 @@ src/apps/fleet_bridge/
     priorities.py, vehicle_notes.py, profile.py, api.py, events.py, setup.py
     road_events.py         TDX 道路情報：排程、同步、狀態比對、通知、儀表板 API
     road_events_core.py    道路事件純邏輯（不依賴 Frappe，可離線測試）
+    road_limits.py, limits_core.py   省道限高限重、通行證核定區段比對
+    work_zones.py, work_zones_core.py  長期施工區：貼上公告、合成狀態、碰到核定區段時通知
+    pbs_events.py, pbs_core.py   警廣即時路況：匯入公司電腦轉送的資料、自動建立施工區
     gov_gateway.py         ERP 端呼叫出口代理的用戶端
     fleet_bridge/page/fleet_center/  車隊首頁（車籍總覽、日期提醒、行事曆、道路情報）
   egress/gov_egress.py     政府 API 專用出口代理（只用 Python 標準函式庫）
+relay/                     警廣即時路況轉送（公司電腦每小時抓取，SSH 交給伺服器）
 tests/                     離線單元測試
 ```
 
@@ -70,6 +74,43 @@ tests/                     離線單元測試
 - 這是標誌清單，不是實測淨高；限制值不明或沒有列出的地方都不代表可以通過，仍須依通行證核定路線與現場確認。
 - 測試資料 `tests/fixtures/thb_*_sample_big5.csv` 是上述開放資料的少數幾列（原始 Big5 編碼）。
 
+## 長期施工區
+
+TDX 道路事件看不到省道上為期數月的施工區（例如「台61線雙向214K至216K+400，每日8時至17時，維持一車道通行」）。道路情報分頁的「長期施工」用三個公開來源補上（提案見 `docs/rfc/0002-long-term-work-zones.md`）：
+
+| 階段 | 來源 | 存檔時帶入 |
+|---|---|---|
+| 預告 | 政府電子採購網決標公告 | 案號、道路；工程名稱有寫里程時帶入里程 |
+| 施工中 | 公路局「施工路段查詢」 | 道路、方向、里程範圍、起訖日期（民國或西元）、每日時段、車道寫法 |
+| 今日確認 | 警察廣播電臺當日通報 | 當日時段與車道；只在通報當天有效，也不會縮小施工區範圍 |
+
+- 三個來源都是使用者用瀏覽器查到後貼上文字，伺服器不新增任何對外連線。人工填的欄位優先；之後貼上新的公告（例如工期延長）會更新由公告帶入的欄位。
+- 曳引車判定沿用道路事件的車道規則：封到外側車道、道路封閉＝等同封閉；只有外側路肩＝通過時注意；只封內側＝無影響。只寫「維持一車道通行」而沒寫哪一側，保守視為封到外側，並標「車道待確認」。
+- 寧可標「不明」也不標「沒事」：工期內沒有當日警廣通報時顯示「施工中（今日未確認）」；公告時段以外顯示「狀態不明」（交通錐與臨時限速牌可能還在）；過了公告工期顯示「已過公告工期」，不寫已撤離。
+- 與通行證比對沿用核定區段的里程換算（含前後 1 公里）；施工區沒有里程、或那條路是整條檢查時，一律算有關。
+- 每天 05:00（台北）依日期重新判定一次，存檔施工區或通行證時也會重新判定。只有「階段、曳引車判定、車道待確認、相關通行證」改變時才發站內通知；判定用時段內的結果，所以不會在每天收工時來回通知。
+- 警廣通報裡有完整工期的公路局施工公告，會自動建成施工區（見下一節），不必再一筆一筆貼。
+- 尚未做：發車前 60 分鐘自動重新比對（需要排定發車時間的資料）、自動抓取決標公告與施工路段查詢。
+
+## 警廣即時路況（公司電腦轉送）
+
+警察廣播電臺即時路況（政府資料開放平臺 15221）涵蓋全臺的事故、施工、管制與公路局各工務段的施工公告（含尚未開工的預告）。這個來源只回應臺灣的連線，雲端伺服器連不到，所以由一台在臺灣的電腦每小時抓一次、用 SSH 交給伺服器；伺服器本身不對它連線，出口代理白名單不變。
+
+- 每次回應是最近異動的 1000 筆（約 450 KB）。伺服器依 UID 更新「Fleet PBS Report」；離開清單 7 天後刪除。
+- 只收大型道路：國道、省道（台X線）、快速道路、縣道與名稱有「大道」的路；巷弄與一般街道不收（約三成）。其他夠大的市區道路寫在道路情報設定「也要看的市區大路」（例如 環中路、中清路）。TDX 縣市事件用同一規則：小路不列、不通知。
+- 「道路施工」「交通管制」裡寫了起訖日期的通報自動建成來源為「警廣」的施工區（依 UID 與內容雜湊更新）；沒寫日期、但當天落在某施工區範圍內的施工通報，成為該施工區的「今日確認」。
+- 不在清單裡不等於結束：沒寫日期的施工區連續 3 天沒出現才停用；有日期的依日期判定，過了工期 30 天才刪。
+- 第一次匯入只建立基準、不發通知（全臺數百筆施工，B1 通行證又多是整條路核定）；之後每次匯入有變化時只發一則彙整通知。
+- 道路情報分頁新增「警廣路況」清單（類別、地區、只看通行證道路、搜尋）；「長期施工」預設只列碰到通行證的警廣施工區，可切換顯示全部。資料超過 3 小時沒更新時提醒確認轉送電腦有開機。
+
+轉送的安全設計：
+
+- 轉送電腦用專用的 SSH 金鑰，登入伺服器上的專用帳號 `pbs-relay`。`authorized_keys` 為 `restrict,command="sudo -n /usr/local/sbin/fleet-pbs-ingest" ssh-ed25519 …`（不能開終端機、轉埠或執行其他指令），檔案與 `.ssh` 目錄屬 root。
+- sudoers 只允許這一支腳本、且不能帶參數：`pbs-relay ALL=(root) NOPASSWD: /usr/local/sbin/fleet-pbs-ingest ""`。
+- `relay/fleet-pbs-ingest`（改前三行的路徑、compose 專案、站台）只收 4 MB 以內的 gzip、解開後 8 MB 以內、50–5000 筆的 JSON，同時只跑一個，交給 `bench execute fleet_bridge.pbs_events.import_file`（只接受 `/tmp/fleet-pbs-*.json`）。
+- 轉送端 `relay/pbs_relay.py` 只用 Python 標準函式庫；`relay/Install-PbsRelay.ps1` 依序 `-Step key`（產生金鑰）、`-Step test`（送一次）、`-Step schedule`（工作排程器每小時 :07，開機或喚醒後補跑）；`-Step status` 看最後幾行紀錄。設定檔 `relay/relay.json` 照 `relay.example.json` 填，不進版本控制。
+- 轉送電腦關機時資料會停在最後一次；長期施工公告不受影響，當日通報會缺。
+
 ## 車隊首頁（桌面）
 
 - 日期提醒：篩選條件以標籤顯示；「證件／記錄日期」與「預定通知（台北）」分欄；設定通知時間可一鍵選「到期前 30／14／7 天」（早上 08:30），並可勾選多筆一次設定或清除（逐筆經原有的稽核端點寫入，沒有日期的會先排除，結果逐筆回報）。
@@ -97,6 +138,9 @@ cp -r /path/to/this/repo/src/apps/fleet_bridge apps/
 bench --site <site> install-app fleet_bridge
 bench --site <site> execute fleet_bridge.dashboard.install_workspace   # 車隊管理工作區與提醒相關 DocType
 bench --site <site> execute fleet_bridge.road_events.install           # 道路情報 DocType 與排程
+bench --site <site> execute fleet_bridge.road_limits.install           # 限高限重、通行證核定路線
+bench --site <site> execute fleet_bridge.work_zones.install            # 長期施工區（裝在 road_limits 之後）
+bench --site <site> execute fleet_bridge.pbs_events.install            # 警廣即時路況（含長期施工區）
 ```
 
 `gov-egress` 以同一個映像執行 `python3 -I apps/fleet_bridge/egress/gov_egress.py`，ERP 端預設連 `http://gov-egress:8080`（見 `gov_gateway.py`）。
@@ -108,6 +152,9 @@ python -I tests/test_road_events_core.py
 python -I tests/test_gov_egress.py
 python -I tests/test_vehicle_access.py
 python -I tests/test_limits_core.py
+python -I tests/test_work_zones_core.py
+python -I tests/test_work_zones.py
+python -I tests/test_pbs_events.py          # 用 tests/fixtures/pbs_sample_20261203.json（公開資料節錄）
 node tests/test_fleet_center_ui.cjs        # 車隊首頁的日期計算、提醒表格、批次設定、道路分組與地圖標點
 ```
 
