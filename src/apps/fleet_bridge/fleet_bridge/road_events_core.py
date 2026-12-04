@@ -10,6 +10,7 @@ An event missing from a complete response is therefore 「狀態不明」, never
 import hashlib
 import json
 import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 TAIPEI = timezone(timedelta(hours=8))
@@ -629,3 +630,28 @@ def parse_point(text):
     if not (118.0 <= lon <= 123.0 and 21.0 <= lat <= 27.0):
         return None
     return round(lat, 6), round(lon, 6)
+
+
+# ---------------------------------------------------------------- big roads only (owner, 2026-12-04)
+# Tractor-trailers use freeways, provincial highways, expressways and the big city roads; lanes and ordinary
+# streets are noise. City events and 警廣 reports are kept only when one of these appears in their road / place
+# text, or a name the owner listed in the settings (「也要看的市區大路」).
+_BIG_ROAD = re.compile(
+    r"國道\s?[\d一二三四五六八十]|快速(?:道路|公路)|縣道|市道|大道"    # not 國道客運 / 往高速公路入口
+    r"|[台臺]\s?\d{1,2}[甲乙丙丁戊己庚辛]?(?:線|(?![\d\w]))"          # 台61線, 往台74 (not 台1小客車)
+    r"|國\s?\d{1,2}(?:號|甲|(?![\d\w]))"                             # 國1, 國3甲
+    r"|(?<!\d)[1-3]\d{2}[甲乙丙丁]?線")                                  # county roads: 154線, 135線
+
+
+def big_road_names(text):
+    """「環中路、中清路」 / one per line / commas → ["環中路", "中清路"]."""
+    return [n for n in re.split(r"[\s,，、;；/]+", unicodedata.normalize("NFKC", _str(text))) if len(n) >= 2]
+
+
+def on_big_road(texts, extra=()):
+    """True when any of the texts names a freeway, provincial highway, expressway, county road, a 「…大道」, or one
+    of the owner's extra road names."""
+    joined = unicodedata.normalize("NFKC", " ".join(_str(t) for t in texts if t))
+    if not joined:
+        return False
+    return bool(_BIG_ROAD.search(joined)) or any(name in joined for name in extra)

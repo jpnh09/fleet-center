@@ -33,6 +33,7 @@ class Meta:
 TABLES = {"Fleet PBS Report": {}, "Fleet Work Zone": {}}
 DEFAULTS, ALERTS, PERMITS, ERRORS = {}, [], [], []
 SAVEPOINTS = {}
+SINGLES = {}
 
 
 class ZoneDoc(_dict):
@@ -115,6 +116,7 @@ def make_frappe():
         exists = staticmethod(lambda doctype, name=None: True)
         commit = staticmethod(lambda: None)
         get_default = staticmethod(lambda k: DEFAULTS.get(k))
+        get_single_value = staticmethod(lambda doctype, field: SINGLES.get(field))
         set_default = staticmethod(lambda k, v: DEFAULTS.__setitem__(k, v))
 
         @staticmethod
@@ -230,18 +232,44 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(core.same_place(zone, {"road_key": "台17", "comment": "南下在215公里.施工"}))
 
 
+class BigRoadTests(unittest.TestCase):
+    def test_small_streets_dropped_big_roads_kept(self):
+        rows = {r["uid"]: r for r in core.parse_payload(copy.deepcopy(SAMPLE))[0]}
+        kept = {u for u, r in rows.items() if core.big_road(r)}
+        self.assertEqual(len(kept), 49)
+        dropped = [rows[u] for u in rows if u not in kept]
+        self.assertTrue(all(not r["road_key"] for r in dropped))
+        self.assertTrue(all(core.big_road(r) for r in rows.values() if r["road_key"]))
+
+    def test_owner_extra_roads(self):
+        row = {"road_key": "", "area": "", "street": "軍功路", "comment": "軍功路往潭子方向松竹路前  外  自來水施工"}
+        self.assertFalse(core.big_road(row))
+        self.assertTrue(core.big_road(row, core.big_road_names("環中路、軍功路")))
+
+    def test_import_honours_setting(self):
+        for t in TABLES.values():
+            t.clear()
+        DEFAULTS.clear()
+        SINGLES["big_city_roads"] = "\n".join(r["street"] or r["comment"][:4] for r in core.parse_payload(copy.deepcopy(SAMPLE))[0])
+        status = pe.ingest(copy.deepcopy(SAMPLE))
+        SINGLES.clear()
+        self.assertEqual(status["small_roads_skipped"], 0)
+        self.assertEqual(status["reports"], 62)
+
+
 class IngestTests(unittest.TestCase):
     def setUp(self):
         for t in TABLES.values():
             t.clear()
-        DEFAULTS.clear(), ALERTS.clear(), PERMITS.clear(), ERRORS.clear()
+        DEFAULTS.clear(), ALERTS.clear(), PERMITS.clear(), ERRORS.clear(), SINGLES.clear()
         NOW[0] = datetime(2026, 12, 3, 14, 0)
         PERMITS.append({"name": "P1", "permit_no": "30B0001", "plate": "TRK-0001", "routes": "台61", "valid_until": None})
 
     def test_first_import_is_silent_then_changes_alert_once(self):
         status = pe.ingest(copy.deepcopy(SAMPLE))
         self.assertTrue(status["baseline"])
-        self.assertEqual(status["reports"], 62)
+        self.assertEqual(status["reports"], 49)               # 13 of the 62 are lanes / ordinary streets
+        self.assertEqual(status["small_roads_skipped"], 13)
         self.assertEqual(status["zones_failed"], 0, ERRORS)
         self.assertGreaterEqual(status["zones_new"], 30)
         self.assertEqual(ALERTS, [])

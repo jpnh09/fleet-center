@@ -13,10 +13,10 @@ import re
 
 try:
     from fleet_bridge import work_zones_core as wz
-    from fleet_bridge.road_events_core import road_key
+    from fleet_bridge.road_events_core import big_road_names, on_big_road, road_key
 except ImportError:  # offline tests put the package directory itself on sys.path
     import work_zones_core as wz
-    from road_events_core import road_key
+    from road_events_core import big_road_names, on_big_road, road_key
 
 KINDS = ("道路施工", "事故", "阻塞", "交通障礙", "交通管制", "號誌故障", "災變", "其他")
 REGIONS = {"N": "北", "M": "中", "S": "南", "E": "東"}
@@ -67,10 +67,17 @@ def normalize(item):
         lat = lon = None
     return {"uid": uid, "kind": _str(item.get("roadtype"), 20) or "其他", "source": _str(item.get("srcdetail"), 80),
             "region": _str(item.get("region"), 2), "area": area, "road_key": _road(area, comment),
+            "street": _str(item.get("road"), 60),
             "direction": _str(item.get("direction"), 20), "comment": comment,
             "happened_at": f"{day} {clock}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and re.fullmatch(r"\d{2}:\d{2}", clock)
             else (day if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else ""),
             "modified_at": _str(item.get("modDttm"), 19), "lat": lat, "lon": lon}
+
+
+def big_road(row, big=()):
+    """Keep a report only on a freeway, provincial highway, expressway, county road, 「…大道」 or one of the owner's
+    extra big city roads (owner, 2026-12-04: lanes and ordinary streets are not needed)."""
+    return bool(row.get("road_key")) or on_big_road((row.get("area"), row.get("street"), row.get("comment")), big)
 
 
 def parse_payload(obj):

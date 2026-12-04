@@ -15,6 +15,7 @@ from fleet_bridge import work_zones as zones
 from fleet_bridge.road_events import _field, _now, _now_str, _require_manager
 
 REPORT = "Fleet PBS Report"
+ROAD_SETTINGS = "Fleet Road Info Settings"   # holds 「也要看的市區大路」 (big_city_roads)
 STATUS_KEY = "fleet_pbs_status"
 BASELINE_KEY = "fleet_pbs_baseline_done"
 STALE_HOURS = 3            # the relay runs hourly; older than this the page warns that it stopped
@@ -74,9 +75,13 @@ def ingest(payload, now=None):
     now = now or _now()
     now_str = now.strftime("%Y-%m-%d %H:%M:%S")
     reports, invalid = core.parse_payload(payload)
+    big = core.big_road_names(frappe.db.get_single_value(ROAD_SETTINGS, "big_city_roads"))
+    listed = len(reports)
+    reports = [r for r in reports if core.big_road(r, big)]
     first = not frappe.db.get_default(BASELINE_KEY)
-    stats = {"reports": len(reports), "invalid": invalid, "new_reports": 0, "zones_new": 0, "zones_updated": 0,
-             "zones_failed": 0, "today_matched": 0, "baseline": first}
+    stats = {"reports": len(reports), "small_roads_skipped": listed - len(reports), "invalid": invalid,
+             "new_reports": 0, "zones_new": 0, "zones_updated": 0, "zones_failed": 0, "today_matched": 0,
+             "baseline": first}
     existing = {r.name: r for r in frappe.get_all(REPORT, fields=["name", "modified_at", "zone"], limit_page_length=0)}
     fresh, changed = [], []
     for row in reports:
