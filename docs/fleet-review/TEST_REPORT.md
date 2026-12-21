@@ -127,3 +127,18 @@ for t in tests/test_gov_egress.py tests/test_road_events_core.py tests/test_vehi
 node tests/perf_fr.cjs "$TMPDIR/fr_perf"
 python -I tests/harness/serve.py --port 8765      # then open http://127.0.0.1:8765/ and read document.title
 ```
+
+## 8. Round 2: Codex review fixes (2026-12-21)
+
+| # | Finding | Fix | Regression test (fails on the old code) |
+|---|---|---|---|
+| 1 (P1) | Window used `days <= N` so overdue counted as a hit; cell hit looked only at the primary record | Numeric windows are `0 <= days <= N`; overdue is its own filter (`past`); each record carries `hit`, a cell is a hit if **any** record hits; row `sortDate` = earliest in-window date | `test_fr_matrix.cjs`: RFC 1 grouping, window rule, multi-record cell (earliest overdue + another due in 12 days is a hit for 30 and for past) |
+| 2 (P1) | An un-numbered record bridged A111 and B222 into one duplicate group | Numbered records group only by shared certificate number; each un-numbered record is flagged against each numbered cluster separately (groups `[A,U]` and `[U,B]`, never `[A,U,B]`); order-independent | A111 / none / B222 test incl. permutations |
+| 3 (P2) | `inventory.signature` missed priority, low, dateKind, source, manual … | Signature is the JSON of the whole model + window + onlyReview, so new display fields are covered automatically (1000 rows ≈ 30–40 ms) | one test per field family changes the signature; unchanged model does not |
+| 4 (P2) | Stat cards stale while the search box is focused | `frPatchHeader` renders the real `render()` into a detached element and replaces only `.fc-hero/.fc-cards/.fc-notice` and kind-option labels; the input is never moved (focus, caret, IME kept) | harness scenarios: card number changes, same input element, selection kept, composition keeps element and value, no blur churn |
+| 5 (P2) | Leaving 盤點表 never called `destroy` | Seam destroys the inventory when a non-inventory view renders or `render()` discards the node; soft refresh moves the old results node back and still reuses the table. `destroy` removes Tabulator, resize/slot listeners and timers, drops state, ignores a library that finishes loading afterwards, is idempotent | node tests with fake window/slot/timers; harness: no `.tabulator` left, resize listener count back to baseline; table reuse scenario |
+| 6 (P3) | `.gitattributes` did not cover JSON, LICENSE, SHA256SUMS | explicit `eol=lf` rules for these plus `* text=auto eol=lf` | `test_fr_eol.cjs` (git check-attr, no CR bytes, SHA256SUMS still matches) |
+
+Final runs (this session): node `test_fleet_center_ui` 8, `test_fr_plate` 13, `test_fr_filters` 15, `test_fr_refresh` 19, `test_fr_matrix` 26, `test_fr_inventory` 22, `test_fr_integration` 17, `test_fr_security` 12, `test_fr_eol` 4 — all pass; Python `test_gov_egress`, `test_road_events_core`, `test_vehicle_access` pass; browser harness **DONE 16/16** (no write calls, no non-local requests). Trial merges into #11, #12, #13, #14 and #16: conflict-free, `node --check` ok, existing UI tests and all `test_fr_*` pass.
+
+Known remaining: the non-background load-failure line in `load()` (not a fleet-review line, left untouched) replaces the content without destroying a mounted inventory; its resize listener is released at the next `render()`. Un-numbered records can appear in several overlapping duplicate groups by design. The signature is key-order sensitive (a reorder costs one extra `replaceData`).
