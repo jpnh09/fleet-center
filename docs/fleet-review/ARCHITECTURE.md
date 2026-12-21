@@ -112,7 +112,7 @@ Also exports `dateState(days, kindLabel)` and `normalizeItemName(str)` for tests
 - Read-only: no editors, no `frappe.call`, no export, no clipboard module. Native `<table class="fc-table">` fallback implements the same columns/expansions/sort for no-Tabulator, narrow-screen and test use.
 
 ## Seam in `fleet_center.js` (main)
-Marked with `// fleet-review:`. Initial load waits for the module scripts (`frappe.require`), but a failed load only disables the new features. Uses: `plate.filterAssets` in `filteredAssets`; a `.fr-filter-slot` inside the toolbar for `filters.mount`; a fifth tab `盤點` (`Alt+5`) rendering `inventory.mount` from `renderResults`; `refresh.rerender/tracker` in `load()`; `inv` state persisted by `saveState`.
+Marked with `// fleet-review:`. Initial load waits for the module scripts (`frappe.require`), but a failed load only disables the new features. Uses: `plate.filterAssets` in `filteredAssets`; a `.fr-filter-slot` inside the toolbar for `filters.mount`; a fifth tab `盤點表` (`Alt+6`, because #11 uses Alt+5), injected by `frDecorate()` so the template lines stay untouched; `frFetch`/`frSoft` hooks in `load()` (two inserted lines) rendering `inventory.mount` from `renderResults`; `refresh.rerender/tracker` in `load()`; `inv` state persisted by `saveState`.
 
 ## Out of scope / known non-goals
 Third/fourth phase features; export; editing from the inventory; back-end changes; FullCalendar; morphdom unless C proves the capture/restore approach insufficient.
