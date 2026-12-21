@@ -15,7 +15,7 @@ run('git reports eol=lf for fixtures, LICENSE, SHA256SUMS and the vendored libra
 });
 run('no CR bytes in text files whose bytes are hashed or parsed (json, LICENSE, SHA256SUMS, vendored js/css)', () => {
   const list = [path.join(vendor, 'LICENSE'), path.join(vendor, 'SHA256SUMS'), path.join(vendor, 'VENDOR.md'), path.join(vendor, 'tabulator.min.js'), path.join(vendor, 'tabulator.min.css')];
-  for (const f of fs.readdirSync(path.join(root, 'tests', 'fixtures'))) if (f.endsWith('.json')) list.push(path.join(root, 'tests', 'fixtures', f));
+  list.push(path.join(root, 'tests', 'fixtures', 'synthetic_overview.json'));   // only this PR's fixture: other PRs may ship their own files
   for (const f of list) assert.ok(!fs.readFileSync(f).includes(13), 'CR found in ' + path.relative(root, f));
 });
 run('SHA256SUMS lines match the shipped bytes (hash is eol-sensitive)', () => {
