@@ -673,15 +673,37 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
   function applySoft(next, rf, sig, background) {
     applyData(next); lastSig = sig; pendingData = null;
     const typing = !!document.activeElement?.closest?.(".fc-toolbar") && document.activeElement.matches("input,select,textarea");
-    if (!content.querySelector(".fc-results")) rf.rerender(content, render);
-    else if (background && view === 'road' && roadMode === 'map') { /* the map keeps itself */ }
+    const old = content.querySelector(".fc-results");
+    if (!old) rf.rerender(content, render);
     else if (background && typing) rf.rerender(content, renderResults);   // search box keeps its caret / IME composition; header cards refresh on the next full render
-    else {
-      // header, cards and toolbar are rebuilt; the results node (Tabulator, lists, scroll) is moved back so nothing inside it is recreated unnecessarily
-      const old = content.querySelector(".fc-results");
-      rf.rerender(content, () => { frHold = true; try { render(); } finally { frHold = false; } content.querySelector(".fc-results").replaceWith(old); renderResults(); });
-    }
+    else rf.rerender(content, () => {
+      // header, cards and toolbar are rebuilt; the results node (Tabulator, lists, map, scroll) is moved back instead of being recreated
+      frHold = true; try { render(); } finally { frHold = false; }
+      content.querySelector(".fc-results").replaceWith(old);
+      if (!(background && view === "road")) renderResults();   // road data refreshes on its own and redraws only when events change
+    });
     paintStatus(); reshowReminder(rf);
+  }
+  async function frFetch() {
+    lastFetchAt = Date.now();
+    const rf = FR("refresh");
+    if (rf && !frTracker) { frTracker = rf.tracker({now: () => new Date()}); rf.watch?.(document); }
+    try { const r = await frappe.call({method:"fleet_bridge.dashboard.overview", type:"GET"}); frTracker?.success(); return r; }
+    catch (e) { frTracker?.failure(e); paintStatus(); throw e; }
+  }
+  // true = handled here (nothing more to do); false = run the legacy rendering lines in load()
+  function frSoft(next, background) {
+    const rf = FR("refresh");
+    if (!rf) return false;
+    if (!data) { lastSig = rf.signature(next); return false; }
+    const sig = rf.signature(next);
+    if (sig === lastSig) {
+      pendingData = null; data.as_of = next.as_of;   // nothing changed: no DOM work beyond the timestamp
+      const stamp = content.querySelector(".fc-date"); if (stamp) stamp.innerHTML = `資料讀取時間<br>${esc(data.as_of.slice(0,19))}`;
+      paintStatus();
+    } else if (background && frEditing()) { pendingData = next; paintStatus(); }   // an unsaved edit is in progress: keep showing (and saving against) the data the operator is looking at
+    else applySoft(next, rf, sig, background);
+    return true;
   }
   function applyPending() {
     const rf = FR("refresh"); if (!pendingData || !rf) return;
@@ -689,40 +711,21 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
   }
   async function load(background = false) {
     if (refreshing) {refreshPending=true;return;}
-    refreshing=true; lastFetchAt=Date.now();
-    const rf = FR("refresh");
-    if (rf && !frTracker) { frTracker = rf.tracker({now: () => new Date()}); rf.watch?.(document); }
+    refreshing=true;
     try {
-      const r = await frappe.call({method:"fleet_bridge.dashboard.overview", type:"GET"});
-      const next = r.message;
-      frTracker?.success();
-      if (rf && data) {
-        const sig = rf.signature(next);
-        if (sig === lastSig) {
-          // nothing changed: no DOM work beyond the timestamp
-          pendingData = null; data.as_of = next.as_of;
-          const stamp = content.querySelector(".fc-date"); if (stamp) stamp.innerHTML = `資料讀取時間<br>${esc(data.as_of.slice(0,19))}`;
-          paintStatus();
-        } else if (background && frEditing()) {
-          // an unsaved edit is in progress: keep showing (and saving against) the data the operator is looking at
-          pendingData = next; paintStatus();
-        } else applySoft(next, rf, sig, background);
-      } else {
-        applyData(next); if (rf) lastSig = rf.signature(next); pendingData = null;
-        const searchFocused = document.activeElement === content.querySelector('input[type=search]');
-        if(background && view === 'road' && roadMode === 'map') {
-          // keep the map as it is; road data refreshes on its own and redraws only when events change
-        } else if(background && searchFocused) {
-          renderResults();
-        } else {render();}
-        paintStatus(); reshowReminder(null);
-      }
+      const r = await frFetch();   // fleet-review: records success / failure for the stale banner
+      if (frSoft(r.message, background)) return;   // fleet-review: unchanged / deferred / soft re-render handled here; otherwise the legacy lines below run
+      data=r.message; month=month||data.today.slice(0,7);
+      for (const id of [...bulkSelected]) if (!data.reminders.some(x=>x.record_id===id)) bulkSelected.delete(id);
+      const searchFocused = document.activeElement === content.querySelector('input[type=search]');
+      if(background && view === 'road' && roadMode === 'map') {
+        // keep the map as it is; road data refreshes on its own and redraws only when events change
+      } else if(background && searchFocused) {
+        renderResults();
+      } else {render();}
+      if(activeReminder && activeReminder.dialog.$wrapper.is(':visible')) showReminder(activeReminder.id,activeReminder.dialog);
     }
-    catch(e) {
-      frTracker?.failure(e);
-      if(!data || !frTracker) { if(!background || !data)content.innerHTML='<div class="fc-empty" role="alert">無法讀取車隊資料。請確認登入權限或按「重新整理」重試；本頁未修改任何資料。</div>'; }
-      else { paintStatus(); if(!background)frappe.show_alert({message:'重新整理失敗，仍顯示舊資料。',indicator:'orange'}); }
-    }
+    catch(e) {if(!background || !data)content.innerHTML='<div class="fc-empty" role="alert">無法讀取車隊資料。請確認登入權限或按「重新整理」重試；本頁未修改任何資料。</div>';}
     finally {refreshing=false;if(refreshPending){refreshPending=false;scheduleRefresh();}}
   }
   function isVisible(){return document.visibilityState==='visible' && frappe.get_route()[0]==='fleet-center';}
