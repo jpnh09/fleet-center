@@ -105,7 +105,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     .fc-road-status{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}.fc-road-status>div{border:1px solid var(--fc-line);border-radius:12px;padding:14px 16px;background:var(--card-bg);min-width:0}.fc-road-status span{display:block;font-size:12px;color:var(--fc-muted)}.fc-road-status strong{display:block;font-size:16px;color:var(--fc-ink);margin-top:4px;overflow-wrap:anywhere}.fc-road-status small{display:block;color:var(--fc-muted);margin-top:4px;font-size:12px}.fc-road-stale{border-color:#e2b46b!important;background:#fff7e7!important}.fc-road-stale strong{color:#8a5a12}.fc-road-bad strong{color:#9f1d1d}.fc-road-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}.fc-road-actions a{font-size:13px;color:#1f727a}.fc-road-major{background:#fde8e8;color:#9f1d1d;font-weight:700}.fc-road-special{background:#fff2da;color:#79551e;font-weight:700}.fc-road-new{background:#e4f2ed;color:#25664e}.fc-road-unknown{background:#eceff1;color:#4f5961}.fc-road-row td small{display:block;color:var(--fc-muted);margin-top:3px}.fc-road-desc{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:var(--control-bg);border-radius:8px;padding:12px;max-height:40vh;overflow:auto}
     @media(max-width:800px){.fc-road-status{grid-template-columns:repeat(2,minmax(0,1fr))}.fc-cards{grid-template-columns:repeat(2,1fr)}.fc-grid{grid-template-columns:1fr}.fc-list{max-height:300px}.fc-hero{padding:20px;align-items:flex-start}.fc-date{display:none}.fc-toolbar input{width:100%}.fc-meta{grid-template-columns:repeat(2,1fr)}.fc-detail{padding:17px}.fc-calendar-desktop{display:none}.fc-calendar-mobile{display:block}.fc-calendar-mobile .fc-event{font-size:13px;padding:8px}.fc-month-controls{flex-wrap:wrap}.fc-tabs{width:100%}.fc-tabs button{padding:9px 11px}.fc-summary-actions .btn{white-space:normal}}
   </style><div class="fc-content"><div class="fc-busy" role="status">正在讀取車隊資料…</div></div>`;
-  const content = root.querySelector(".fc-content");
+  let content = root.querySelector(".fc-content");   // fleet-review: let, so the header can be rendered once into a detached node (frPatchHeader)
   // fleet-review: status area (stale banner, "有新資料" control) sits above the page content; created here so the template lines stay untouched
   const statusSlot = document.createElement("div"); statusSlot.className = "fr-status-slot";
   statusSlot.style.cssText = "position:sticky;top:0;z-index:5;display:flex;flex-direction:column;gap:6px;align-items:flex-start";
@@ -121,6 +121,15 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     try { frappe.require(FR_FILES, () => { clearTimeout(timer); resolve(); }); } catch (_) { clearTimeout(timer); resolve(); }
   });
   let frHold = false;
+  let frFresh = false, frInvSlot = null;   // fleet-review: detached header render in progress; the results node that currently hosts the inventory
+  function frLeaveInventory() { const s = frInvSlot; if (!s) return; frInvSlot = null; try { frappe.fleet_review?.inventory?.destroy?.(s); } catch (_) {} }   // fleet-review: Tabulator, resize listener and timers go with the node
+  function frPatchHeader(rf) {   // fleet-review: swap only hero/cards/notice and the kind counts of a fresh detached render; the toolbar and search input are never touched (focus, caret, IME)
+    if (frFresh) return;
+    const live = content, prevHold = frHold, tmp = document.createElement("div");
+    frFresh = true; frHold = true; content = tmp;
+    try { render(); } catch (_) { return; } finally { content = live; frHold = prevHold; frFresh = false; }
+    rf.patchRegions(live, tmp, [".fc-hero", ".fc-cards", ".fc-notice"], {optionSelect: 'select[data-filter="kind"]', keep: document.activeElement});
+  }
   const FR_STATE_KEYS = ["view","query","kind","period","category","onlyHigh","showLow"];
   function frCtx() {
     return {data, calendar, esc, sourceKind, userKey: frappe.session.user, storage: (() => { try { return window.localStorage; } catch (_) { return null; } })(), inv,
@@ -508,6 +517,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
   function renderResults() {
     const results = content.querySelector(".fc-results");
     if (frHold) return;   // fleet-review: a soft refresh re-renders the header only and keeps the existing results node
+    if (view !== "inventory") frLeaveInventory(); else if (FR("inventory")) frInvSlot = results;   // fleet-review: leaving 盤點表 destroys the table
     if (view === "inventory" && FR("inventory")) { FR("inventory").mount(results, frCtx()); return; }   // fleet-review
     if (view === "road") {
       results.innerHTML = renderRoad();
@@ -524,12 +534,14 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     saveState();
   }
   function frDecorate() {   // fleet-review: tab, shortcut hint and filter slot are injected, so the big template lines stay untouched
+    if (frFresh) return;   // fleet-review: the detached header render must not mount anything
     const tabs = content.querySelector(".fc-tabs");
     if (tabs && FR("inventory")) tabs.querySelector('[data-view="road"]')?.insertAdjacentHTML("afterend", `<button role="tab" data-view="inventory" aria-selected="${view==='inventory'}" title="Alt+6">盤點表</button>`);
     content.querySelector(".fc-results")?.insertAdjacentHTML("beforebegin", '<div class="fr-filter-slot"></div>');
     FR("filters")?.mount?.(content.querySelector(".fr-filter-slot"), frCtx());
   }
   function render() {
+    if (!frHold && !frFresh) frLeaveInventory();   // fleet-review: a full rebuild discards the results node; a soft refresh (frHold) moves it back instead
     const c = data.counts;
     content.innerHTML = `<div class="fc-hero"><div><div class="fc-eyebrow">FLEET OPERATIONS</div><h2>${esc(data.company || "Fleet Center")}</h2><p>車籍、保險、通行證與日期提醒，集中查閱。</p></div><div class="fc-date">資料讀取時間<br>${esc(data.as_of.slice(0,19))}</div></div>
       <div class="fc-cards"><button class="fc-card" data-card="assets"><span>車隊與資料主檔</span><strong>${c.assets}</strong><small>${c.kinds.Truck||0} 貨車 · ${c.kinds.Trailer||0} 拖車 · 其他 ${c.assets-(c.kinds.Truck||0)-(c.kinds.Trailer||0)}</small></button><button class="fc-card" data-card="30"><span>未來 30 天</span><strong>${c.next_30_days}</strong><small>依提醒顯示日期篩選</small></button><button class="fc-card" data-card="90"><span>未來 90 天</span><strong>${c.next_90_days}</strong><small>含未來 30 天</small></button><button class="fc-card" data-card="past"><span>已過提醒日期</span><strong>${c.past_dates}</strong><small>需要核對，未判定失效</small></button></div>
@@ -675,7 +687,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     const typing = !!document.activeElement?.closest?.(".fc-toolbar") && document.activeElement.matches("input,select,textarea");
     const old = content.querySelector(".fc-results");
     if (!old) rf.rerender(content, render);
-    else if (background && typing) rf.rerender(content, renderResults);   // search box keeps its caret / IME composition; header cards refresh on the next full render
+    else if (background && typing) { rf.rerender(content, renderResults); frPatchHeader(rf); }   // fleet-review: search box keeps focus, caret and IME composition; cards, hero, notice and kind counts are patched in place
     else rf.rerender(content, () => {
       // header, cards and toolbar are rebuilt; the results node (Tabulator, lists, map, scroll) is moved back instead of being recreated
       frHold = true; try { render(); } finally { frHold = false; }

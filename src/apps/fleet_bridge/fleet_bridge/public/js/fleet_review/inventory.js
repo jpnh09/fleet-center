@@ -192,13 +192,21 @@
     return `<div class="fr-scroll" data-fr-scroll tabindex="0" role="region" aria-label="盤點表（可捲動）"><table class="fc-table fr-table"><caption class="fr-sr">車輛證件盤點表，共 ${rows.length} 台</caption><thead><tr>${cols.map(th).join('')}</tr></thead><tbody>${body || empty}</tbody></table></div>`;
   }
 
+  // Serialises EVERY field of the model (rows, cells, records, summary, review, coverage, window...) with native JSON.stringify
+  // (fast: ~1000 rows well under 50 ms). No hand-picked field list, so a new display field can never silently drift out of the signature.
+  // Key order is part of the signature on purpose: matrix.build emits a deterministic order, a reorder only costs one harmless replaceData.
+  let sigSeq = 0;
   function signature(model, inv) {
-    const rows = ((model && model.rows) || []).map(r => [r.id, r.plate, r.kind, r.reviewCount, r.inWindow, Object.keys(r.cells || {}).map(k => { const c = r.cells[k]; return [k, c.state, c.label, c.date, c.extra, c.hit, (c.records || []).map(x => [x.recordId, x.date, x.description, x.state, x.notes, x.rel])]; })]);
-    return JSON.stringify([inv.window, inv.onlyReview, (model && model.summary) || null, (model && model.review) || null, (model && model.coverage) || null, catsOf(model), rows]);
+    try { return JSON.stringify({ w: inv && inv.window, r: !!(inv && inv.onlyReview), m: model || null }); } catch (e) { return 'unserialisable#' + (++sigSeq); }
   }
 
   // ---------- browser layer ----------
   const states = new WeakMap();
+  const live = { states: 0, listeners: 0, timers: new Set() };
+  function setT(fn, ms) { const id = setTimeout(() => { live.timers.delete(id); fn(); }, ms); live.timers.add(id); return id; }
+  function clearT(id) { if (id == null) return; live.timers.delete(id); clearTimeout(id); }
+  function addL(target, type, fn, cap) { if (!target || !target.addEventListener) return false; target.addEventListener(type, fn, cap); live.listeners++; return true; }
+  function remL(target, type, fn, cap) { if (!target || !target.removeEventListener) return; target.removeEventListener(type, fn, cap); live.listeners--; }
   let libsPromise = null;
   const hasDom = () => typeof document !== 'undefined' && !!document.createElement;
 
@@ -241,8 +249,8 @@
   }
 
   function persistSoon(st) {
-    if (st.persistTimer || typeof setTimeout !== 'function') return;
-    st.persistTimer = setTimeout(() => { st.persistTimer = null; try { st.ctx.persist && st.ctx.persist(); } catch (e) { /* ignore */ } }, 250);
+    if (st.destroyed || st.persistTimer || typeof setTimeout !== 'function') return;
+    st.persistTimer = setT(() => { st.persistTimer = null; if (st.destroyed) return; try { st.ctx.persist && st.ctx.persist(); } catch (e) { /* ignore */ } }, 250);
   }
   function wantTabulator(st) { return !!root.Tabulator && width() >= MOBILE_PX && !st.ctx.inv.native; }
 
@@ -274,6 +282,7 @@
   }
 
   function render(st, force) {
+    if (st.destroyed) return;
     const { slot, ctx } = st;
     const esc = ctx.esc || escHtml;
     applyInv(ctx.inv, sanitizeInv(ctx.inv));
@@ -381,6 +390,7 @@
     } catch (e) { st.libErr = String(e && e.message || e); st.ctx.inv.native = false; st.mode = null; st.skeleton = false; st.sig = null; destroyTable(st); fallbackNative(st); return; }
     st.table = table;
     table.on('tableBuilt', () => {
+      if (st.destroyed) return;
       st.built = true;
       Object.keys(inv.filters).forEach(f => { try { table.setHeaderFilterValue(f, inv.filters[f]); } catch (e) { /* column missing */ } });
       const h = holderOf(st);
@@ -449,31 +459,36 @@
     ensureStyle();
     ctx.inv = isObj(ctx.inv) ? ctx.inv : {};
     let st = states.get(slot);
-    if (st) { st.ctx = ctx; render(st); return st; }
+    if (st && !st.destroyed) { st.ctx = ctx; render(st); return st; }
     st = { slot, ctx, mode: null, sig: null, table: null, built: false, skeleton: false, last: {}, libErr: '', loading: false };
     st.onClick = e => handleClick(st, e); st.onChange = e => handleChange(st, e); st.onInput = e => { if (e.target && e.target.matches && e.target.matches('input[data-fr-filter]')) handleChange(st, e); }; st.onScroll = e => handleScroll(st, e);
-    if (slot.addEventListener) { slot.addEventListener('click', st.onClick); slot.addEventListener('change', st.onChange); slot.addEventListener('input', st.onInput); slot.addEventListener('scroll', st.onScroll, true); }
-    st.onResize = () => { clearTimeout(st.rz); st.rz = setTimeout(() => { if (states.get(slot) !== st) return; if ((wantTabulator(st) ? 'tabulator' : 'native') !== st.mode) render(st, true); else if (st.table && st.built) { try { st.table.setHeight(tableHeight()); st.table.redraw(); } catch (e) { /* ignore */ } } }, 150); };
-    if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', st.onResize);
-    states.set(slot, st);
+    st.slotL = [['click', st.onClick, false], ['change', st.onChange, false], ['input', st.onInput, false], ['scroll', st.onScroll, true]].filter(x => addL(slot, x[0], x[1], x[2]));
+    st.onResize = () => { if (st.destroyed) return; clearT(st.rz); st.rz = setT(() => { st.rz = null; if (st.destroyed || states.get(slot) !== st) return; if ((wantTabulator(st) ? 'tabulator' : 'native') !== st.mode) render(st, true); else if (st.table && st.built) { try { st.table.setHeight(tableHeight()); st.table.redraw(); } catch (e) { /* ignore */ } } }, 150); };
+    st.winL = typeof window !== 'undefined' && addL(window, 'resize', st.onResize);
+    states.set(slot, st); live.states++;
     render(st, true);
     if (!root.Tabulator && width() >= MOBILE_PX && !ctx.inv.native && hasDom()) {
       st.loading = true; st.sig = null; render(st, true);
-      ensureLibs().then(() => { st.loading = false; if (states.get(slot) === st) { st.sig = null; render(st, true); } }, err => { st.loading = false; st.libErr = String(err && err.message || err); if (states.get(slot) === st) { st.sig = null; render(st, true); } });
+      ensureLibs().then(() => { st.loading = false; if (!st.destroyed && states.get(slot) === st) { st.sig = null; render(st, true); } }, err => { st.loading = false; if (st.destroyed) return; st.libErr = String(err && err.message || err); if (states.get(slot) === st) { st.sig = null; render(st, true); } });
     }
     return st;
   }
   function update(slot, ctx) { return mount(slot, ctx); }
   function destroy(slot) {
-    const st = states.get(slot);
-    if (!st) return;
+    const st = slot && states.get(slot);
+    if (!st || st.destroyed) return;
+    st.destroyed = true; st.loading = false;
+    const pending = !!st.persistTimer;
+    clearT(st.rz); st.rz = null; clearT(st.persistTimer); st.persistTimer = null;
     destroyTable(st);
-    if (slot.removeEventListener) { slot.removeEventListener('click', st.onClick); slot.removeEventListener('change', st.onChange); slot.removeEventListener('input', st.onInput); slot.removeEventListener('scroll', st.onScroll, true); }
-    if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('resize', st.onResize);
-    clearTimeout(st.rz); clearTimeout(st.persistTimer);
-    states.delete(slot);
+    (st.slotL || []).forEach(x => remL(slot, x[0], x[1], x[2])); st.slotL = [];
+    if (st.winL) { remL(window, 'resize', st.onResize); st.winL = false; }
+    states.delete(slot); live.states--;
+    st.model = null; st.last = {}; 
+    if (pending) { try { st.ctx.persist && st.ctx.persist(); } catch (e) { /* ignore */ } } // flush unsaved view state once
     slot.innerHTML = '';
   }
+  function stats() { return { states: live.states, listeners: live.listeners, timers: live.timers.size }; }
 
-  return { name: 'inventory', ensureLibs, mount, update, destroy, columnDefs, tableRows, sortRows, filterRows, applyView, visibleRows, sanitizeInv, nativeTableHtml, recordsHtml, cellHtml, chipsHtml, summaryHtml, reviewHtml, coverHtml, signature, _handleClick: handleClick, _state: slot => states.get(slot) };
+  return { name: 'inventory', ensureLibs, mount, update, destroy, columnDefs, tableRows, sortRows, filterRows, applyView, visibleRows, sanitizeInv, nativeTableHtml, recordsHtml, cellHtml, chipsHtml, summaryHtml, reviewHtml, coverHtml, signature, _handleClick: handleClick, _state: slot => states.get(slot), _stats: stats };
 });

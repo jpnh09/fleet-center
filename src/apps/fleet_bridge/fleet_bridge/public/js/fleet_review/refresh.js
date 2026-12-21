@@ -151,6 +151,7 @@
     doc.addEventListener('compositionstart', e => { composing = e.target; }, true);
     doc.addEventListener('compositionend', () => { composing = null; }, true);
   }
+  const isComposing = () => !!composing;   // true between compositionstart and compositionend
   const inScope = (within, el) => !within || within.some(w => w && (w === el || (w.contains && w.contains(el))));
   // opts.within: only elements inside these nodes count (nodes a refresh does not rebuild are safe to leave focused).
   // opts.dialogs: also treat a dirty field in an open dialog as editing (off by default: refresh never rebuilds dialog inputs).
@@ -166,6 +167,37 @@
       for (const el of listOf(doc, '.modal.show textarea, .modal.show input')) if (isDirty(el)) return true;
     }
     return false;
+  }
+
+  // ---- partial header patch -------------------------------------------------------------------------
+  // Swap only the named regions of `live` for the matching nodes of `fresh` (a detached render of the same page) and refresh the
+  // <option> labels of opts.optionSelect. Everything else (toolbar, search input, chips, results) is never touched, so focus, caret
+  // and IME composition survive. A region that holds opts.keep (the focused element) is skipped. Returns what changed / was skipped.
+  function patchRegions(live, fresh, selectors, opts) {
+    const out = {changed: [], skipped: []};
+    if (!live || !fresh || !live.querySelectorAll || !fresh.querySelectorAll) return out;
+    const keep = opts && opts.keep;
+    const first = (rootEl, sel) => listOf(rootEl, sel)[0] || null;
+    for (const sel of selectors || []) {
+      const a = first(live, sel), b = first(fresh, sel);
+      if (!a || !b || (typeof a.isEqualNode === 'function' ? a.isEqualNode(b) : a.textContent === b.textContent)) continue;   // identical region: leave the live node alone
+      if ((keep && a.contains && a.contains(keep)) || typeof a.replaceWith !== 'function') { out.skipped.push(sel); continue; }
+      a.replaceWith(b); out.changed.push(sel);
+    }
+    const os = opts && opts.optionSelect;
+    if (os) {
+      const a = first(live, os), b = first(fresh, os);
+      if (a && b) {
+        const freshOpts = listOf(b, 'option');
+        let n = 0;
+        for (const o of listOf(a, 'option')) {
+          const f = freshOpts.find(x => getAttr(x, 'value') === getAttr(o, 'value'));
+          if (f && f.textContent !== o.textContent) { o.textContent = f.textContent; n++; }
+        }
+        if (n) out.changed.push(os + ' option');
+      }
+    }
+    return out;
   }
 
   // ---- stale-data tracker ---------------------------------------------------------------------------
@@ -188,5 +220,5 @@
   }
   const pendingHtml = () => '<button type="button" class="fr-update-pending btn btn-xs btn-primary" data-fr-apply-update>有新資料，按此更新</button>';
 
-  return {name: 'refresh', capture, restore, rerender, signature, isEditing, watch, tracker, pendingHtml};
+  return {name: 'refresh', capture, restore, rerender, signature, isEditing, isComposing, patchRegions, watch, tracker, pendingHtml};
 });

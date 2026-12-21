@@ -88,7 +88,7 @@ C also owns hardening the existing refresh code in `fleet_center.js` (`load`, `s
 Model = {
   today, window, categories,
   rows: [{ id, plate, kind, priority, low, cells: {驗車:Cell, 保險:Cell, 通行證:Cell},
-           reviewCount, inWindow: boolean /* any cell hit */, sortDate: 'YYYY-MM-DD'|null }],
+           reviewCount, inWindow: boolean /* any cell hit */, sortDate: 'YYYY-MM-DD'|null /* earliest record date inside the window; no hit -> earliest date; none -> null */ }],
   summary: { vehicles, vehiclesInWindow, records /* de-duplicated by record_id */, overdue, undated, invalid, noRecord, review, hiddenLow, otherCategoryRecords },
   review: [{ kind:'missing_date'|'invalid_date'|'possible_duplicate'|'no_record', id, assetId, plate, category, recordIds:[...], message }],
   coverage: { complete:boolean, notes:[string] }   // honest limits, e.g. low-priority hidden, other categories excluded
@@ -96,11 +96,11 @@ Model = {
 Cell = { state:'none'|'ok'|'soon'|'overdue'|'undated'|'invalid'|'na'|'hiddenLow',
          label:string,                 // short display text, e.g. "07/12（日）· 7 天後" / "未見紀錄" / "缺日期" / "日期異常"
          date:'YYYY-MM-DD'|null, dateKind:string /* sourceKind label */, rel:string, days:number|null,
-         hit:boolean,                  // inside the selected window (past/overdue counts as hit for 'past' and for every window — see doc)
+         hit:boolean,                  // ANY record of the cell is inside the selected window: numeric N = 0 <= days <= N (overdue is NOT a hit); 'past' = days < 0; 'all' = any valid date; undated/invalid never hit
          extra:number,                 // other records in the cell beyond the primary
-         records:[{recordId, description, date, dateKind, state, days, rel, notes, manual, priority, source}] /* sorted: dated by date asc, undated last */ }
+         records:[{recordId, description, date, dateKind, state, days, rel, notes, manual, priority, source, hit /* this record is inside the window */, dup}] /* sorted: dated by date asc, undated last */ }
 ```
-Rules (from RFC 0003): join by asset id never plate; vehicle count de-dupes by asset, record count by `record_id`; today is `data.today` (server); window N includes today and day N; the cell primary is the earliest valid display date including past dates, remaining records are `extra`; reminder date and certificate expiry are labelled separately and nothing is inferred as "invalid certificate"; `none` ("未見紀錄") only when no visible record, `undated`/`invalid` only when records exist but dates are blank/unparseable; `na` only if the source explicitly says so; low-priority hidden → count in `summary.hiddenLow` and cell `hiddenLow` when that is all there is; duplicates = same asset + category + same normalised description + same non-empty date + different record_id (excluded when both carry known different certificate numbers); all original records are kept. Company-level items (no asset) are not spread to vehicles. Rows with `assetIds` filter are the only ones returned.
+Rules (from RFC 0003): join by asset id never plate; vehicle count de-dupes by asset, record count by `record_id`; today is `data.today` (server); window N = 0 <= days <= N (includes today and day N; overdue dates are not in a numeric window and are reachable through the independent 'past' window); a cell is a hit when any of its records is (the primary shown date is still the earliest, including past dates, so an overdue primary can sit in a hit cell); the cell primary is the earliest valid display date including past dates, remaining records are `extra`; reminder date and certificate expiry are labelled separately and nothing is inferred as "invalid certificate"; `none` ("未見紀錄") only when no visible record, `undated`/`invalid` only when records exist but dates are blank/unparseable; `na` only if the source explicitly says so; low-priority hidden → count in `summary.hiddenLow` and cell `hiddenLow` when that is all there is; duplicates = same asset + category + same normalised description + same non-empty date + different record_id (never two records with known certificate numbers sharing none in one group; an un-numbered record is flagged against each numbered cluster separately and never bridges A111 with B222); all original records are kept. Company-level items (no asset) are not spread to vehicles. Rows with `assetIds` filter are the only ones returned.
 Also exports `dateState(days, kindLabel)` and `normalizeItemName(str)` for tests.
 
 ### inventory.js (D) — `frappe.fleet_review.inventory`

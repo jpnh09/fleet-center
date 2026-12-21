@@ -112,7 +112,7 @@
       let dateKind = sk(r);
       if (!r.manual) dateKind = isBlank(rec) ? '顯示日期' : (!isBlank(eff) && eff !== rec) ? '提醒日期' : dateKind;
       const o = {recordId: rid, description: r.description ?? '', date: null, dateKind, state: 'undated', days: null, rel: '', notes: r.notes ?? '',
-        manual: r.manual === true, priority, source: r.manual ? '手動新增' : '原記錄', recordedDate: isBlank(rec) ? null : String(rec), dup: false};
+        manual: r.manual === true, priority, source: r.manual ? '手動新增' : '原記錄', recordedDate: isBlank(rec) ? null : String(rec), dup: false, hit: false};
       if (isNa(r)) { o.state = 'na'; naCount++; return o; }
       if (isBlank(raw)) return o;
       const dm = dayOf(raw);
@@ -122,12 +122,15 @@
       if (dm.days === null) dm.days = cal.dayDiff(today, raw);
       o.days = dm.days;
       Object.assign(o, dateState(o.days, dateKind));
+      o.hit = hitOf(o.state, o.days);
       return o;
     }
 
     const rank = r => DATED[r.state] ? 0 : r.state === 'na' ? 1 : r.state === 'undated' ? 2 : 3;
     const recSort = (a, b) => rank(a) - rank(b) || cmp(a.date || '', b.date || '') || prioRank(a.priority) - prioRank(b.priority) || cmp(a.description, b.description) || cmp(a.recordId, b.recordId);
-    const hitOf = (state, days) => !!DATED[state] && typeof days === 'number' && (win === 'all' || (win === 'past' ? days < 0 : days <= win));
+    // Window rule: numeric N = 0 <= days <= N (today .. day N); overdue (days < 0) is NOT inside a numeric window, it is its own
+    // independent window 'past' (days < 0); 'all' = any valid date. Evaluated per record (a cell hits if ANY record hits).
+    function hitOf(state, days) { return !!DATED[state] && typeof days === 'number' && (win === 'all' || (win === 'past' ? days < 0 : days >= 0 && days <= win)); }
 
     function makeCell(recs, hid) {
       const hidden = hid ? hid.low + hid.other : 0;
@@ -139,7 +142,7 @@
       }
       const sorted = recs.slice().sort(recSort), p = sorted[0], cell = {...base, records: sorted, extra: sorted.length - 1};
       if (DATED[p.state]) {
-        Object.assign(cell, {state: p.state, date: p.date, dateKind: p.dateKind, rel: p.rel, days: p.days, hit: hitOf(p.state, p.days),
+        Object.assign(cell, {state: p.state, date: p.date, dateKind: p.dateKind, rel: p.rel, days: p.days, hit: sorted.some(x => x.hit),
           label: `${dayOf(p.date).label || (dayOf(p.date).label = cal.dayLabel(p.date))} · ${p.rel}`});
       } else if (sorted.every(x => x.state === 'na')) Object.assign(cell, {state: 'na', label: '不適用', dateKind: p.dateKind});
       else if (sorted.some(x => x.state === 'undated')) Object.assign(cell, {state: 'undated', label: '缺日期', dateKind: p.dateKind});
@@ -154,11 +157,12 @@
     scope.forEach((s, id) => {
       const a = s.asset, plate = String(a.plate ?? '');
       const cells = {}, flagged = [];
-      let sortDate = null, inWindow = false;
+      let sortDate = null, hitDate = null, inWindow = false;
       categories.forEach(cat => {
         const cell = cells[cat] = makeCell(s.cats[cat], s.hidden[cat]);
         if (cell.hit) inWindow = true;
         if (cell.date && (sortDate === null || cell.date < sortDate)) sortDate = cell.date;
+        cell.records.forEach(x => { if (x.hit && (hitDate === null || x.date < hitDate)) hitDate = x.date; });   // earliest date among records inside the window
         cell.records.forEach(x => { if (x.state === 'overdue') sum.overdue++; else if (x.state === 'undated') sum.undated++; else if (x.state === 'invalid') sum.invalid++; });
         const blank = cell.records.filter(x => x.state === 'undated'), bad = cell.records.filter(x => x.state === 'invalid');
         const item = (kind, list, text) => flagged.push({kind, id: `${kind}:${id}:${cat}`, assetId: id, plate, category: cat, recordIds: list.map(x => x.recordId), message: `${plate} ${cat}：${list.length} 筆${text}`});
@@ -166,7 +170,7 @@
         if (bad.length) item('invalid_date', bad, '日期無法判讀（格式錯誤或不存在的日期）');
         dupGroups(cell.records).forEach(g => {
           g.forEach(x => { x.dup = true; });
-          flagged.push({kind: 'possible_duplicate', id: `possible_duplicate:${id}:${cat}:${g[0].date}:${g[0].recordId}`, assetId: id, plate, category: cat,
+          flagged.push({kind: 'possible_duplicate', id: `possible_duplicate:${id}:${cat}:${g[0].date}:${g.map(x => x.recordId).join('+')}`, assetId: id, plate, category: cat,
             recordIds: g.map(x => x.recordId), message: `${plate} ${cat}：${g.length} 筆同名稱、同日期（${g[0].date}），疑似重複；原始紀錄均保留，請人工核對`});
         });
       });
@@ -174,9 +178,9 @@
       if (!s.any) sum.noRecord++;
       flagged.forEach(f => review.push(f));
       if (inWindow) sum.vehiclesInWindow++;
-      rows.push({id, plate, kind: a.kind ?? '', priority: s.priority, low: s.low, cells, reviewCount: flagged.length, inWindow, sortDate});
+      rows.push({id, plate, kind: a.kind ?? '', priority: s.priority, low: s.low, cells, reviewCount: flagged.length, inWindow, sortDate: hitDate !== null ? hitDate : sortDate});
     });
-    rows.sort((a, b) => (a.sortDate === null) - (b.sortDate === null) || cmp(a.sortDate || '', b.sortDate || '') || cmp(a.plate, b.plate) || cmp(a.id, b.id));
+    rows.sort((a, b) => (b.inWindow - a.inWindow) || (a.sortDate === null) - (b.sortDate === null) || cmp(a.sortDate || '', b.sortDate || '') || cmp(a.plate, b.plate) || cmp(a.id, b.id));
     const kindOrder = {missing_date: 0, invalid_date: 1, possible_duplicate: 2, no_record: 3};
     review.sort((a, b) => cmp(a.plate, b.plate) || cmp(a.assetId, b.assetId) || cmp(a.category, b.category) || kindOrder[a.kind] - kindOrder[b.kind] || cmp(a.id, b.id));
     sum.vehicles = rows.length; sum.review = review.length; sum.na = naCount;
@@ -199,33 +203,41 @@
   }
 
   // Possible duplicates inside one cell: same normalised item name, same valid date, different record id (ids are already
-  // unique), and NOT when both carry known certificate numbers that share none. Returns clusters (size >= 2) of records.
+  // unique). Certificate-number rule (conservative, order independent): a group NEVER contains two records that both carry known
+  // certificate numbers sharing none. Records with numbers form clusters only with records sharing a number (a cluster whose
+  // members are not pairwise compatible is broken into compatible pairs). An un-numbered record cannot bridge clusters: it is
+  // flagged against EACH numbered cluster separately (one group per cluster, so it may appear in several groups, never joining
+  // A111 with B222); with no numbered cluster, un-numbered records group among themselves. All records are kept.
   function dupGroups(records) {
     if (records.length < 2) return [];
-    const groups = new Map();
+    const buckets = new Map();
     records.forEach(r => {
       if (!DATED[r.state]) return;                                          // needs a valid, non-empty date
       const name = normalizeItemName(r.description);
       if (!name) return;
       const key = `${name}\u0000${r.date}`;
-      (groups.get(key) || groups.set(key, []).get(key)).push(r);
+      (buckets.get(key) || buckets.set(key, []).get(key)).push(r);
     });
-    const out = [];
-    groups.forEach(list => {
+    const byId = (a, b) => cmp(a.recordId, b.recordId), out = [];
+    buckets.forEach(list => {
       if (list.length < 2) return;
-      const certs = list.map(r => extractCertNumbers(r.description)), parent = list.map((_, i) => i);
-      const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-      const linked = new Set();
-      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-        const differ = certs[i].length && certs[j].length && !certs[i].some(c => certs[j].includes(c));
-        if (differ) continue;
-        parent[find(i)] = find(j); linked.add(i); linked.add(j);
-      }
+      const items = list.map(r => ({r, c: extractCertNumbers(r.description)}));
+      const numbered = items.filter(x => x.c.length), plain = items.filter(x => !x.c.length).map(x => x.r);
+      const share = (a, b) => a.c.some(c => b.c.includes(c));
+      const parent = numbered.map((_, i) => i), find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+      for (let i = 0; i < numbered.length; i++) for (let j = i + 1; j < numbered.length; j++) if (share(numbered[i], numbered[j])) parent[find(i)] = find(j);
       const comps = new Map();
-      linked.forEach(i => { const k = find(i); (comps.get(k) || comps.set(k, []).get(k)).push(list[i]); });
-      comps.forEach(c => { if (c.length >= 2) out.push(c); });
+      numbered.forEach((x, i) => { const k = find(i); (comps.get(k) || comps.set(k, []).get(k)).push(x); });
+      const clusters = [];
+      comps.forEach(c => {
+        const clique = c.every((a, i) => c.every((b, j) => i >= j || share(a, b)));
+        if (clique) clusters.push(c.map(x => x.r));
+        else for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++) if (share(c[i], c[j])) clusters.push([c[i].r, c[j].r]);
+      });
+      if (!clusters.length) { if (plain.length >= 2) out.push(plain.slice().sort(byId)); return; }
+      clusters.forEach(cl => { const g = cl.concat(plain); if (g.length >= 2) out.push(g.sort(byId)); });
     });
-    return out;
+    return out.sort((a, b) => cmp(a.map(x => x.recordId).join('+'), b.map(x => x.recordId).join('+')));
   }
 
   return {name: 'matrix', CATEGORIES, SOON_DAYS, build, dateState, normalizeItemName, extractCertNumbers};

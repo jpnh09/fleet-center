@@ -54,7 +54,8 @@ test('RFC 1: yesterday / today / day 30 / day 31 / day 60 / day 90 group correct
   assert.equal(r1.cells['驗車'].days, -1); assert.equal(r1.cells['驗車'].state, 'overdue'); assert.equal(r1.cells['驗車'].rel, '已過 1 天');
   assert.equal(r1.cells['保險'].days, 0); assert.equal(r1.cells['保險'].state, 'soon'); assert.equal(r1.cells['保險'].rel, '今天');
   assert.equal(r1.cells['通行證'].days, 30); assert.equal(r1.cells['通行證'].state, 'soon');
-  assert.ok(THREE.every(c => r1.cells[c].hit), 'yesterday, today and day 30 are inside window 30');
+  assert.equal(r1.cells['驗車'].hit, false, 'yesterday (overdue) is NOT inside numeric window 30');
+  assert.equal(r1.cells['保險'].hit, true, 'today is inside window 30'); assert.equal(r1.cells['通行證'].hit, true, 'day 30 is inside window 30');
   assert.equal(r1.inWindow, true);
   assert.equal(r2.cells['驗車'].days, 31); assert.equal(r2.cells['驗車'].state, 'ok');
   assert.ok(THREE.every(c => !r2.cells[c].hit), 'day 31, 60, 90 are outside window 30');
@@ -62,7 +63,7 @@ test('RFC 1: yesterday / today / day 30 / day 31 / day 60 / day 90 group correct
   const hits = (w, n, c) => rowOf(build(fixture, {window: w}), n).cells[c].hit;
   assert.equal(hits(60, 2, '驗車'), true); assert.equal(hits(60, 2, '保險'), true); assert.equal(hits(60, 2, '通行證'), false);
   assert.equal(hits(90, 2, '通行證'), true);
-  assert.equal(hits(7, 1, '通行證'), false); assert.equal(hits(7, 1, '驗車'), true, 'past dates stay visible in every window');
+  assert.equal(hits(7, 1, '通行證'), false); assert.equal(hits(7, 1, '驗車'), false, 'overdue is not a hit for numeric windows');
   assert.equal(hits('past', 1, '驗車'), true); assert.equal(hits('past', 1, '保險'), false);
   assert.equal(hits('30', 1, '通行證'), true, 'numeric strings are accepted');
   assert.equal(build(fixture, {window: 30}).window, 30);
@@ -70,6 +71,42 @@ test('RFC 1: yesterday / today / day 30 / day 31 / day 60 / day 90 group correct
   assert.equal(M.dateState(30, '到期日').state, 'soon'); assert.equal(M.dateState(31, '到期日').state, 'ok');
   assert.equal(M.dateState(-1, '到期日').rel, '已過期 1 天'); assert.equal(M.dateState(-2, '定檢日').rel, '已過 2 天');
   assert.equal(M.dateState(1, '到期日').rel, '明天'); assert.equal(M.dateState(null, '到期日').state, 'undated');
+});
+
+test('window rule: 0 <= days <= N; overdue is independent (past); all = any valid date', () => {
+  const recs = [['A', '2026-12-20'], ['B', '2026-12-21'], ['C', '2026-12-28'], ['D', '2026-12-29'], ['E', '2027-01-20'], ['F', '2027-01-21']];
+  const one = (date, w) => build({today: '2026-12-21', assets: [{id: 'A1', plate: 'ZZA-7100', kind: 'Truck'}],
+    reminders: [{record_id: 'R', asset_id: 'A1', category: '保險', recorded_due_date: date, effective_date: date, description: 'x'}]}, {window: w});
+  const hit = (date, w) => one(date, w).rows[0].cells['保險'].hit;
+  assert.equal(hit('2026-12-20', 7), false); assert.equal(hit('2026-12-20', 'past'), true); assert.equal(hit('2026-12-20', 'all'), true);
+  assert.equal(hit('2026-12-21', 7), true); assert.equal(hit('2026-12-21', 'past'), false);
+  assert.equal(hit('2026-12-28', 7), true); assert.equal(hit('2026-12-29', 7), false);
+  assert.equal(hit('2027-01-20', 30), true); assert.equal(hit('2027-01-21', 30), false);
+  assert.equal(hit('2026-12-20', 0), false, 'window 0 = today only'); assert.equal(hit('2026-12-21', 0), true);
+  assert.equal(hit(null, 'all'), false); assert.equal(hit('2026-02-30', 'all'), false, 'undated / invalid never hit');
+  assert.equal(one('2026-12-20', 30).rows[0].inWindow, false); assert.equal(one('2026-12-20', 30).summary.vehiclesInWindow, 0);
+  assert.equal(one('2026-12-20', 'past').summary.vehiclesInWindow, 1);
+  assert.equal(recs.length, 6);
+});
+
+test('window rule: a cell with several records is a hit if ANY record is in the window (earliest overdue + one due in 12 days)', () => {
+  const mk = w => build({today: '2026-12-21', assets: [{id: 'A1', plate: 'ZZA-7101', kind: 'Truck'}, {id: 'A2', plate: 'ZZA-7102', kind: 'Truck'}],
+    reminders: [
+      {record_id: 'R1', asset_id: 'A1', category: '通行證', recorded_due_date: '2026-12-10', effective_date: '2026-12-10', description: '舊證 字第P1號'},
+      {record_id: 'R2', asset_id: 'A1', category: '通行證', recorded_due_date: '2027-01-02', effective_date: '2027-01-02', description: '新證 字第P2號'},
+      {record_id: 'R3', asset_id: 'A2', category: '通行證', recorded_due_date: '2026-12-10', effective_date: '2026-12-10', description: '舊證 字第P3號'}]}, {window: w});
+  const m30 = mk(30), c = m30.rows.find(r => r.id === 'A1').cells['通行證'];
+  assert.equal(c.state, 'overdue', 'primary is still the earliest (overdue) record'); assert.equal(c.date, '2026-12-10'); assert.equal(c.extra, 1);
+  assert.equal(c.hit, true, 'window 30: the second record (day 12) is inside');
+  assert.deepEqual(c.records.map(r => r.hit), [false, true]);
+  assert.equal(m30.rows.find(r => r.id === 'A1').inWindow, true);
+  assert.equal(m30.rows.find(r => r.id === 'A1').sortDate, '2027-01-02', 'sortDate = earliest date inside the window');
+  assert.equal(m30.rows.find(r => r.id === 'A2').inWindow, false); assert.equal(m30.summary.vehiclesInWindow, 1);
+  assert.equal(m30.rows[0].id, 'A1', 'rows inside the window come first');
+  assert.equal(mk('past').rows.find(r => r.id === 'A1').cells['通行證'].hit, true, 'the overdue record also hits past');
+  assert.deepEqual(mk('past').rows.find(r => r.id === 'A1').cells['通行證'].records.map(r => r.hit), [true, false]);
+  assert.equal(mk(7).rows.find(r => r.id === 'A1').cells['通行證'].hit, false, 'day 12 is outside window 7');
+  assert.equal(mk(30).rows.find(r => r.id === 'A2').sortDate, '2026-12-10', 'no hit: falls back to the earliest date');
 });
 
 test('RFC 1: blank and invalid dates are not mixed with "none" and not mistaken for dates', () => {
@@ -155,6 +192,40 @@ test('duplicate rule details: one-sided certificate, different dates, different 
   assert.deepEqual(M.extractCertNumbers('北字第A-12號 NO. b99 證號：ｃ８８８').sort(), ['A12', 'B99', 'C888']);
   assert.deepEqual(M.extractCertNumbers('強制險 note 2 NO TRUCK'), [], 'a number must contain a digit');
   assert.equal(M.normalizeItemName('港區通行證　字第A12號 (續)'), '港區通行證續');
+});
+
+test('duplicates: an un-numbered record never bridges two different certificate numbers (A111 / none / B222)', () => {
+  const D = '2027-01-05', ids = ['R-A', 'R-U', 'R-B'];
+  const specs = {'R-A': '港區通行證 字第A111號', 'R-U': '港區通行證', 'R-B': '港區通行證 字第B222號'};
+  const run = order => build({today: '2026-12-21', assets: [{id: 'A1', plate: 'ZZA-7200', kind: 'Truck'}],
+    reminders: order.map(id => ({record_id: id, asset_id: 'A1', category: '通行證', recorded_due_date: D, effective_date: D, description: specs[id]}))});
+  const perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].map(p => p.map(i => ids[i]));
+  let reference = null;
+  perms.forEach(order => {
+    const m = run(order), dups = m.review.filter(x => x.kind === 'possible_duplicate');
+    assert.ok(dups.length >= 1, order.join());
+    dups.forEach(g => assert.ok(!(g.recordIds.includes('R-A') && g.recordIds.includes('R-B')), `group joins A111 and B222: ${g.recordIds}`));
+    assert.ok(dups.some(g => g.recordIds.includes('R-U') && g.recordIds.includes('R-A')), 'un-numbered record is flagged against A111');
+    assert.ok(dups.some(g => g.recordIds.includes('R-U') && g.recordIds.includes('R-B')), 'and (separately) against B222');
+    const c = m.rows[0].cells['通行證'];
+    assert.equal(c.records.length, 3, 'all original records retained'); assert.equal(c.extra, 2); assert.equal(m.summary.records, 3);
+    assert.ok(c.records.every(r => r.dup === true));
+    const sig = JSON.stringify(dups.map(g => g.recordIds)); if (reference === null) reference = sig; assert.equal(sig, reference, 'order independent');
+    assert.equal(new Set(dups.map(g => g.id)).size, dups.length, 'review ids are unique');
+  });
+  // same certificate number + nothing else: still grouped; two un-numbered together: grouped
+  const two = specs2 => build({today: '2026-12-21', assets: [{id: 'A1', plate: 'ZZA-7201', kind: 'Truck'}],
+    reminders: specs2.map((d, i) => ({record_id: `S${i}`, asset_id: 'A1', category: '通行證', recorded_due_date: D, effective_date: D, description: d}))}).review.filter(x => x.kind === 'possible_duplicate');
+  assert.deepEqual(two(['港區通行證 字第A111號', '港區通行證 NO. a-111']).map(g => g.recordIds), [['S0', 'S1']]);
+  assert.deepEqual(two(['港區通行證', '港區通行證']).map(g => g.recordIds), [['S0', 'S1']]);
+  assert.equal(two(['港區通行證 字第A111號', '港區通行證 字第B222號']).length, 0, 'different numbers, nothing else');
+  // two un-numbered + A111 + B222: each numbered cluster is flagged with both un-numbered records, never together
+  const four = two(['港區通行證 字第A111號', '港區通行證', '港區通行證 字第B222號', '港區通行證']);
+  assert.equal(four.length, 2); four.forEach(g => { assert.equal(g.recordIds.length, 3); assert.ok(!(g.recordIds.includes('S0') && g.recordIds.includes('S2'))); });
+  // multi-number chain A{1,2} B{2,3} C{3,4}? A-C share nothing: never one group
+  const chain = two(['港區通行證 證號：X11 編號 X22', '港區通行證 證號：X22 編號 X33', '港區通行證 證號：X33 編號 X44']);
+  chain.forEach(g => assert.ok(!(g.recordIds.includes('S0') && g.recordIds.includes('S2')), 'S0 and S2 share no number'));
+  assert.ok(chain.length >= 2, 'chain pairs S0-S1 and S1-S2 are still surfaced');
 });
 
 test('RFC: low-priority hiding is counted, shown in coverage and in the cell', () => {

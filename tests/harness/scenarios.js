@@ -105,6 +105,92 @@
     return 'same element, focus + selection 1-2 kept';
   });
 
+  scenario('refresh with the search box focused also updates cards, kind counts, notice and timestamp; focus, caret and IME composition kept', async () => {
+    await tab('assets');
+    const el = box(); setInput(el, 'zza', 1, 2);
+    let blurs = 0, focuses = 0; el.addEventListener('blur', () => blurs++); el.addEventListener('focus', () => focuses++);
+    const num = sel => ($(sel) || {}).textContent;
+    const before = { assets: num('[data-card="assets"] strong'), d30: num('[data-card="30"] strong'), opt: num('select[data-filter="kind"] option[value="Truck"]'), notice: num('.fc-notice'), stamp: stamp() };
+    const toolbar = $('.fc-toolbar'), tabs = $('.fc-tabs'), slot = $('.fr-filter-slot'), results = $('.fc-results');
+    const orig = JSON.parse(JSON.stringify(fr.data)), d = JSON.parse(JSON.stringify(orig));
+    d.counts.assets += 3; d.counts.kinds.Truck += 3; d.counts.next_30_days += 2; d.notice = (d.notice || '') + ' 已更新'; d.as_of = '2026-12-21 11:11:11';
+    fr.setData(d);
+    const RF = frappe.fleet_review.refresh;
+    try {
+      el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
+      ok(RF.isComposing(), 'composition not tracked');
+      const n = fr.overviewCount; await fr.triggerRealtime(); ok(fr.overviewCount > n, 'no overview call');
+      ok(box() === el && document.activeElement === el, 'search box replaced or focus lost during composition');
+      ok(el.value === 'zza' && el.selectionStart === 1 && el.selectionEnd === 2, 'value/selection changed: ' + el.value + ' ' + el.selectionStart + '-' + el.selectionEnd);
+      ok(!$('.fr-update-pending'), 'refresh was deferred instead of patched');
+      el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' }));
+      ok(!RF.isComposing(), 'composition still tracked');
+      ok(num('[data-card="assets"] strong') === String(orig.counts.assets + 3), 'assets card is stale: ' + num('[data-card="assets"] strong') + ' (was ' + before.assets + ')');
+      ok(num('[data-card="30"] strong') === String(orig.counts.next_30_days + 2), '30-day card is stale: ' + num('[data-card="30"] strong'));
+      ok(/貨車/.test(num('.fc-cards')) && num('select[data-filter="kind"] option[value="Truck"]') !== before.opt && num('select[data-filter="kind"] option[value="Truck"]').includes('（' + (orig.counts.kinds.Truck + 3) + '）'), 'kind count not updated: ' + num('select[data-filter="kind"] option[value="Truck"]'));
+      ok(num('.fc-notice') !== before.notice && /已更新/.test(num('.fc-notice')), 'notice not updated');
+      ok(stamp() !== before.stamp && /11:11:11/.test(stamp()), 'timestamp not updated: ' + stamp());
+      ok($('.fc-toolbar') === toolbar && $('.fc-tabs') === tabs && $('.fr-filter-slot') === slot && $('.fc-results') === results, 'toolbar, tabs, filter slot or results node was replaced');
+      ok(box() === el && document.activeElement === el && el.value === 'zza' && el.selectionStart === 1 && el.selectionEnd === 2, 'input state changed after composition end');
+      ok(blurs === 0 && focuses === 0, 'focus churn on the search box: blur=' + blurs + ' focus=' + focuses);
+    } finally {
+      el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' }));
+      fr.setData(orig); await fr.triggerRealtime();
+      setInput(box(), ''); await sleep(30);
+    }
+    ok(num('[data-card="assets"] strong') === before.assets, 'cards did not follow the data back');
+    return 'cards/kind counts/notice/stamp patched; same input element, value, selection 1-2, blur=0 focus=0, composition kept';
+  });
+
+  const invReady = () => waitFor(() => $('.fr-root') && ($('.tabulator-row') || $('[data-fr-row]')), 12000, 'inventory rows');
+  scenario('leaving 盤點表 destroys the table, resize listener and timers; rapid switching, Alt+6 and openAsset leak nothing', async () => {
+    await tab('assets'); await sleep(100);
+    const INV = frappe.fleet_review.inventory, baseL = fr.resizeListenerCount();
+    await tab('inventory'); await invReady();
+    const slot = $('.fc-results');
+    ok(fr.resizeListenerCount() === baseL + 1, 'inventory should add one resize listener: ' + baseL + ' -> ' + fr.resizeListenerCount());
+    ok(INV._state(slot), 'inventory state not registered for the results node');
+    const t0 = fr.pendingTimerIds(); window.dispatchEvent(new Event('resize'));
+    const mine = [...fr.pendingTimerIds()].filter(id => !t0.has(id)); ok(mine.length >= 1, 'a resize should schedule the debounce timer');
+    await tab('assets');
+    ok($$('.tabulator').length === 0 && !$('.fr-root'), 'inventory markup remains after leaving');
+    ok(fr.resizeListenerCount() === baseL, 'resize listener leaked: ' + baseL + ' -> ' + fr.resizeListenerCount());
+    ok(!INV._state(slot), 'inventory state of the discarded node still registered');
+    const left = fr.pendingTimerIds(); ok(mine.every(id => !left.has(id)), 'resize debounce timer still pending after leaving');
+    if (typeof INV._stats === 'function') { const st = INV._stats(); ok(!st || !st.states, 'inventory reports live states: ' + JSON.stringify(st)); }
+    // rapid switching without waiting
+    for (let i = 0; i < 4; i++) { $('[data-view="inventory"]').click(); $('[data-view="assets"]').click(); }
+    await sleep(150);
+    ok(fr.resizeListenerCount() === baseL && $$('.tabulator').length === 0, 'rapid switching leaked: listeners ' + fr.resizeListenerCount() + ' vs ' + baseL);
+    // Alt+6 then Alt+1
+    const key = code => document.dispatchEvent(new KeyboardEvent('keydown', { code, altKey: true, bubbles: true }));
+    key('Digit6'); await invReady();
+    ok(fr.resizeListenerCount() === baseL + 1 && $$('.tabulator').length <= 1, 'Alt+6 should mount exactly one inventory');
+    key('Digit1'); await sleep(150);
+    ok(fr.resizeListenerCount() === baseL && !$('.fr-root') && $$('.tabulator').length === 0, 'Alt+1 left the inventory mounted');
+    // openAsset from a plate link
+    key('Digit6'); await invReady();
+    const link = await waitFor(() => $('[data-fr-open]'), 4000, 'plate link'); link.click(); await sleep(150);
+    ok($('.fc-asset') && !$('.fr-root') && fr.resizeListenerCount() === baseL, 'openAsset left the inventory mounted (listeners ' + fr.resizeListenerCount() + ')');
+    // away and back: a working table again
+    await tab('inventory'); await invReady();
+    ok($$('.fr-root').length === 1 && $$('.tabulator').length <= 1 && fr.resizeListenerCount() === baseL + 1, 'second visit is not a single clean instance');
+    const rows = $$('.tabulator-row').length || $$('[data-fr-row]').length; ok(rows > 0, 'no rows after returning');
+    await tab('assets');
+    return 'listeners ' + baseL + '->+1->' + baseL + ' on every exit path, timer cleared, state gone, ' + rows + ' rows on return';
+  });
+
+  scenario('background refresh in 盤點表 keeps the same table node and does not destroy it', async () => {
+    await tab('inventory'); await invReady();
+    const node = $('.tabulator') || $('.fr-table'), baseL = fr.resizeListenerCount(), slot = $('.fc-results');
+    await refreshWithChange();
+    ok(($('.tabulator') || $('.fr-table')) === node, 'table node rebuilt on refresh');
+    ok(frappe.fleet_review.inventory._state($('.fc-results')) && $('.fc-results') === slot, 'results node or inventory state replaced by a refresh');
+    ok(fr.resizeListenerCount() === baseL, 'refresh changed the listener count');
+    await tab('assets');
+    return 'same node, same state, listener count unchanged';
+  });
+
   scenario('refresh keeps the vehicle list scroll position and selected vehicle', async () => {
     await tab('assets');
     const list = $('.fc-list'); ok(list, 'list missing'); ok(list.scrollHeight > list.clientHeight + 400, 'list is not scrollable in this viewport');

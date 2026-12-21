@@ -7,6 +7,18 @@
   let skew = 0;
   Date.now = () => realNow() + skew;                       // lets scenarios step over the page's 4 s refresh gap without waiting
   let visible = true;
+  // leak probes for the destroy scenarios: live window 'resize' listeners and pending timers (counted, behaviour unchanged)
+  const resizeListeners = new Set(), pendingTimers = new Set();
+  const addL = window.addEventListener.bind(window), remL = window.removeEventListener.bind(window);
+  window.addEventListener = function (type, fn, o) { if (type === 'resize' && fn) resizeListeners.add(fn); return addL(type, fn, o); };
+  window.removeEventListener = function (type, fn, o) { if (type === 'resize' && fn) resizeListeners.delete(fn); return remL(type, fn, o); };
+  const nativeSet = window.setTimeout.bind(window), nativeClear = window.clearTimeout.bind(window);
+  window.setTimeout = function (fn, ms, ...rest) {
+    if (typeof fn !== 'function') return nativeSet(fn, ms, ...rest);
+    const id = nativeSet(function () { pendingTimers.delete(id); return fn.apply(this, arguments); }, ms, ...rest);
+    pendingTimers.add(id); return id;
+  };
+  window.clearTimeout = function (id) { pendingTimers.delete(id); return nativeClear(id); };
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (visible ? 'visible' : 'hidden') });
 
   const READ_METHODS = new Set(['fleet_bridge.dashboard.overview', 'fleet_bridge.road_events.road_overview', 'fleet_bridge.priorities.dashboard_priority_history']);
@@ -15,6 +27,8 @@
     callLog: [], violations: [], alerts: [], msgs: [], loaded: [], realtime: {}, fail: false, delay: 20, overviewCount: 0, waiters: [],
     data: null, primary: null, pageFn: null,
     setFail(v) { fr.fail = !!v; },
+    resizeListenerCount() { return resizeListeners.size; },
+    pendingTimerIds() { return new Set(pendingTimers); },
     setData(obj) { fr.data = clone(obj); },
     advance(ms) { skew += ms; },
     setVisible(v) { visible = !!v; document.dispatchEvent(new Event('visibilitychange')); },

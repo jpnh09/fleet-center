@@ -227,11 +227,70 @@ test('isEditing: IME composition counts while it lasts', () => {
   assert.equal(R.isEditing(doc, {within: [p.root]}), false);
 });
 
+// ---- finding 4: patch only the header regions (search box keeps focus / caret / IME composition) ----------------
+class PEl extends El {   // adds what patchRegions needs on top of the stub
+  constructor(tag, attrs, children, text) { super(tag, attrs, children); this.own = text || ''; this.writes = 0; }
+  get textContent() { return this.own + this.children.map(c => c.textContent).join(''); }
+  set textContent(v) { this.own = v; this.children.forEach(c => { c.parentElement = null; }); this.children = []; this.writes++; }
+  isEqualNode(o) { return this.tagName === o.tagName && this.textContent === o.textContent && JSON.stringify(this.attrs) === JSON.stringify(o.attrs); }
+  replaceWith(n) { const par = this.parentElement, i = par.children.indexOf(this); if (n.parentElement) n.parentElement.children.splice(n.parentElement.children.indexOf(n), 1); par.children[i] = n; n.parentElement = par; this.parentElement = null; }
+}
+const header = (cards, plates, notice) => {
+  const root = new PEl('div', {class: 'fc-content'});
+  const hero = root.add(new PEl('div', {class: 'fc-hero'}, [new PEl('div', {class: 'fc-date'}, [], '資料讀取時間 ' + cards)]));
+  root.add(new PEl('div', {class: 'fc-cards'}, [new PEl('button', {'data-card': 'assets'}, [], String(cards))]));
+  const noticeEl = root.add(new PEl('div', {class: 'fc-notice'}, [], notice));
+  const input = new PEl('input', {type: 'search', 'aria-label': '搜尋'});
+  const sel = new PEl('select', {'data-filter': 'kind'}, [new PEl('option', {value: ''}, [], '所有分類'), new PEl('option', {value: 'Truck'}, [], '貨車（' + plates + '）')]);
+  const toolbar = root.add(new PEl('div', {class: 'fc-toolbar'}, [input, sel]));
+  const results = root.add(new PEl('div', {class: 'fc-results'}, [new PEl('div', {class: 'fc-list'})]));
+  return {root, hero, noticeEl, input, sel, toolbar, results};
+};
+test('patchRegions: swaps hero/cards/notice and option labels, never touches the search input, toolbar or results', () => {
+  const live = header(5, 9, '舊'), fresh = header(6, 10, '新');
+  const {doc} = makeDoc(live.root); live.input.ownerDocument = doc; doc.activeElement = live.input;
+  live.input.value = '中文'; live.input.setSelectionRange(1, 2);
+  const freshCards = fresh.root.children[1], oldCards = live.root.querySelectorAll('.fc-cards')[0], resultsKids = live.results.children.slice();
+  const out = R.patchRegions(live.root, fresh.root, ['.fc-hero', '.fc-cards', '.fc-notice'], {optionSelect: 'select[data-filter="kind"]', keep: doc.activeElement});
+  assert.deepEqual(out.changed, ['.fc-hero', '.fc-cards', '.fc-notice', 'select[data-filter="kind"] option']);
+  assert.equal(live.root.querySelectorAll('.fc-cards')[0], freshCards, 'fresh cards node moved in');
+  assert.notEqual(live.root.querySelectorAll('.fc-cards')[0], oldCards);
+  assert.match(live.root.querySelectorAll('.fc-cards')[0].textContent, /6/);
+  assert.match(live.root.querySelectorAll('.fc-notice')[0].textContent, /新/);
+  assert.equal(live.sel.children[1].textContent, '貨車（10）'); assert.equal(live.sel.children[1].attrs.value, 'Truck');
+  assert.equal(live.sel.children[0].writes, 0, 'an unchanged option is not rewritten');
+  // untouched: same nodes, same state, no focus churn
+  assert.equal(live.toolbar.parentElement, live.root); assert.equal(live.input.parentElement, live.toolbar); assert.equal(live.sel.parentElement, live.toolbar);
+  assert.equal(live.results.children.length, resultsKids.length); assert.ok(live.results.children.every((c, i) => c === resultsKids[i]));
+  assert.equal(doc.activeElement, live.input); assert.equal(live.input.focusCalls.length, 0);
+  assert.equal(live.input.value, '中文'); assert.equal(live.input.selectionStart, 1); assert.equal(live.input.selectionEnd, 2);
+});
+test('patchRegions: identical regions are left alone; a region that holds the focused element is skipped; missing nodes are ignored', () => {
+  const live = header(5, 9, '同'), fresh = header(5, 9, '同');
+  const before = live.root.children.slice();
+  let out = R.patchRegions(live.root, fresh.root, ['.fc-hero', '.fc-cards', '.fc-notice', '.fc-nope'], {optionSelect: 'select[data-filter="kind"]'});
+  assert.deepEqual(out.changed, []); assert.ok(live.root.children.every((c, i) => c === before[i]));
+  const f2 = header(7, 9, '同');
+  out = R.patchRegions(live.root, f2.root, ['.fc-cards'], {keep: live.root.querySelectorAll('.fc-cards button')[0]});
+  assert.deepEqual(out.changed, []); assert.deepEqual(out.skipped, ['.fc-cards']);
+  assert.equal(R.patchRegions(null, f2.root, ['.fc-cards']).changed.length, 0);
+});
+test('isComposing follows compositionstart / compositionend (the patch never writes to the input while composing)', () => {
+  const live = header(5, 9, '舊'), fresh = header(6, 10, '新'); const {doc} = makeDoc(live.root);
+  R.watch(doc); doc.listeners.compositionstart[0]({target: live.input});
+  assert.equal(R.isComposing(), true);
+  const writes = []; Object.defineProperty(live.input, 'value', {get: () => 'ㄅ', set: v => writes.push(v), configurable: true});
+  R.patchRegions(live.root, fresh.root, ['.fc-hero', '.fc-cards', '.fc-notice'], {optionSelect: 'select[data-filter="kind"]', keep: live.input});
+  assert.deepEqual(writes, [], 'input.value never assigned'); assert.equal(live.input.focusCalls.length, 0);
+  doc.listeners.compositionend[0]({target: live.input});
+  assert.equal(R.isComposing(), false);
+});
+
 test('pendingHtml is a keyboard-reachable button with the agreed label', () => {
   const h = R.pendingHtml();
   assert.match(h, /<button type="button"/); assert.match(h, /有新資料，按此更新/); assert.match(h, /data-fr-apply-update/);
 });
-test('module shape', () => { assert.equal(R.name, 'refresh'); for (const k of ['capture', 'restore', 'signature', 'isEditing', 'tracker', 'rerender']) assert.equal(typeof R[k], 'function'); });
+test('module shape', () => { assert.equal(R.name, 'refresh'); for (const k of ['capture', 'restore', 'signature', 'isEditing', 'isComposing', 'patchRegions', 'tracker', 'rerender']) assert.equal(typeof R[k], 'function'); });
 
 let failed = 0;
 for (const [name, fn] of tests) {

@@ -236,3 +236,162 @@ test('matrix.build integration on synthetic fixture (real fleet_calendar from fl
     const slot = fakeSlot(); inv.mount(slot, mkCtx(model, { calendar })); assert.ok(slot.innerHTML.includes('fr-table')); inv.destroy(slot);
   }
 });
+
+
+// ---------- review round 1: signature covers every display field ----------
+test('signature: any display field change alters it; equal content / view-only state does not', () => {
+  const i = inv.sanitizeInv({});
+  const base = inv.signature(fixture(), i);
+  const muts = {
+    'row priority': m => { m.rows[0].priority = '高'; },
+    'row low': m => { m.rows[0].low = true; },
+    'row kind': m => { m.rows[0].kind = 'Van'; },
+    'row inWindow': m => { m.rows[0].inWindow = false; },
+    'cell dateKind': m => { m.rows[0].cells['驗車'].dateKind = '施檢日'; },
+    'cell rel': m => { m.rows[0].cells['驗車'].rel = '9 天後'; },
+    'cell days': m => { m.rows[0].cells['驗車'].days = 9; },
+    'cell hit': m => { m.rows[0].cells['驗車'].hit = true; },
+    'cell label': m => { m.rows[0].cells['驗車'].label = 'x'; },
+    'record source': m => { m.rows[0].cells['驗車'].records[0].source = 'ERP'; },
+    'record manual': m => { m.rows[0].cells['驗車'].records[0].manual = true; },
+    'record notes': m => { m.rows[0].cells['驗車'].records[0].notes = 'n'; },
+    'record priority': m => { m.rows[0].cells['驗車'].records[0].priority = '低'; },
+    'record dateKind': m => { m.rows[0].cells['驗車'].records[0].dateKind = '發證日'; },
+    'record description': m => { m.rows[0].cells['驗車'].records[0].description = 'd'; },
+    'record days': m => { m.rows[0].cells['驗車'].records[0].days = 3; },
+    'coverage note': m => { m.coverage.notes[0] = '另一則'; },
+    'coverage complete': m => { m.coverage.complete = true; },
+    'review message': m => { m.review[0].message = '改過'; },
+    'review recordIds': m => { m.review[1].recordIds = ['p1']; },
+    'summary': m => { m.summary.overdue = 1; },
+    'today': m => { m.today = '2026-01-11'; },
+    'extra unknown field': m => { m.rows[1].cells['保險'].futureField = 1; },
+  };
+  for (const [name, f] of Object.entries(muts)) { const m = fixture(); f(m); assert.notStrictEqual(inv.signature(m, i), base, name + ' must change signature'); }
+  assert.notStrictEqual(inv.signature(fixture(), inv.sanitizeInv({ onlyReview: true })), base);
+  // an equal-content model built separately (deep clone) has the same signature
+  assert.strictEqual(inv.signature(JSON.parse(JSON.stringify(fixture())), i), base);
+  // view-only state (sort/filter/expanded/scroll) must not force a data rebuild
+  assert.strictEqual(inv.signature(fixture(), inv.sanitizeInv({ sort: { field: 'permit', dir: 'asc' }, filters: { plate: 'z' }, expanded: ['A3\t通行證'] })), base);
+});
+
+test('signature: 1000 rows under 50 ms', () => {
+  const m = fixture(); const base = m.rows[0];
+  const heavy = { ...base, cells: Object.fromEntries(Object.entries(base.cells).map(([k, c]) => [k, { ...c, records: [...c.records, rec('x1', '2026-02-02', { notes: 'n', source: 's' }), rec('x2', null)] }])) };
+  m.rows = Array.from({ length: 1000 }, (_, k) => ({ ...heavy, id: 'V' + k, plate: 'ZZB-' + k }));
+  const i = inv.sanitizeInv({}); inv.signature(m, i);
+  const runs = [];
+  for (let k = 0; k < 5; k++) { const t = process.hrtime.bigint(); inv.signature(m, i); runs.push(Number(process.hrtime.bigint() - t) / 1e6); }
+  const ms = runs.sort((x, y) => x - y)[2]; // median
+  assert.ok(ms < 50, 'took ' + ms + 'ms');
+});
+
+// ---------- review round 1: destroy lifecycle ----------
+function lifeEnv() {
+  const win = { innerWidth: 1366, innerHeight: 800, ls: [], addEventListener(t, f) { this.ls.push([t, f]); }, removeEventListener(t, f) { const k = this.ls.findIndex(x => x[0] === t && x[1] === f); if (k >= 0) this.ls.splice(k, 1); } };
+  const timers = new Map(); let seq = 0;
+  const old = { window: globalThis.window, document: globalThis.document, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, Tabulator: globalThis.Tabulator };
+  const scripts = [];
+  const doc = { createElement: tag => ({ tag, setAttribute() {} }), querySelector: () => null, head: { appendChild: el => { if (el.tag === 'script') scripts.push(el); } } };
+  const insts = [];
+  class FakeTab {
+    constructor(el, opts) { this.el = el; this.opts = opts; this.destroyed = 0; this.replaced = 0; this.h = {}; insts.push(this); }
+    on(e, f) { this.h[e] = f; } fire(e, ...a) { this.h[e] && this.h[e](...a); }
+    destroy() { this.destroyed++; } replaceData() { this.replaced++; } setHeaderFilterValue() {} getHeaderFilters() { return []; } setHeight() {} redraw() {}
+  }
+  const env = {
+    win, timers, scripts, insts, FakeTab,
+    install() { globalThis.window = win; globalThis.document = doc; globalThis.setTimeout = (f, ms) => { const id = ++seq; timers.set(id, f); return id; }; globalThis.clearTimeout = id => { timers.delete(id); }; },
+    restore() { for (const k of Object.keys(old)) { if (old[k] === undefined) delete globalThis[k]; else globalThis[k] = old[k]; } },
+    flush() { for (const [id, f] of [...timers]) { timers.delete(id); f(); } },
+  };
+  return env;
+}
+function tabSlot() {
+  const s = fakeSlot();
+  s.querySelector = sel => { if (sel === '[data-fr-tab]') return s.innerHTML.includes('data-fr-tab') ? { id: 'tabhost' } : null; const m = /data-fr-part="(\w+)"/.exec(sel); if (m && s.innerHTML.includes('data-fr-part="' + m[1] + '"')) return { innerHTML: '' }; return null; };
+  return s;
+}
+
+test('destroy: native mode removes slot + window listeners and all timers, drops state, idempotent', () => {
+  const env = lifeEnv(); env.install();
+  try {
+    const before = inv._stats();
+    const slot = fakeSlot(), ctx = mkCtx(fixture(), { inv: { native: true } });
+    inv.mount(slot, ctx);
+    const during = inv._stats();
+    assert.strictEqual(during.states, before.states + 1);
+    assert.strictEqual(env.win.ls.length, 1, 'resize listener registered');
+    assert.strictEqual(slot.listeners.length, 4);
+    const st = inv._state(slot);
+    inv._handleClick(st, { target: { closest: sel => (sel === '[data-fr-cell]' ? { getAttribute: n => (n === 'data-fr-cell' ? 'A3' : '通行證') } : null) } });
+    env.win.ls[0][1]();
+    assert.strictEqual(env.timers.size, 2, 'persist + resize debounce pending');
+    assert.strictEqual(inv._stats().timers, before.timers + 2);
+    let persisted = 0; ctx.persist = () => { persisted++; };
+    inv.destroy(slot);
+    assert.strictEqual(env.win.ls.length, 0); assert.strictEqual(slot.listeners.length, 0);
+    assert.strictEqual(env.timers.size, 0);
+    assert.deepStrictEqual(inv._stats(), before);
+    assert.strictEqual(inv._state(slot), undefined);
+    assert.strictEqual(slot.innerHTML, '');
+    assert.strictEqual(persisted, 1, 'pending view state flushed once');
+    inv.destroy(slot); inv.destroy(fakeSlot());
+    assert.deepStrictEqual(inv._stats(), before, 'idempotent');
+    // late events after destroy do nothing
+    st.onResize(); inv._handleClick(st, { target: { closest: sel => (sel === '[data-fr-win]' ? { getAttribute: () => '7' } : null) } });
+    assert.strictEqual(env.timers.size, 0); assert.strictEqual(slot.innerHTML, '');
+  } finally { env.restore(); }
+});
+
+test('destroy: Tabulator destroyed once; remount builds a fresh table; update on same slot reuses', () => {
+  const env = lifeEnv(); env.install(); globalThis.Tabulator = env.FakeTab;
+  try {
+    const before = inv._stats();
+    const slot = tabSlot(), model = fixture(), ctx = mkCtx(model);
+    inv.mount(slot, ctx);
+    assert.strictEqual(env.insts.length, 1);
+    env.insts[0].fire('tableBuilt');
+    inv.update(slot, ctx);
+    assert.strictEqual(env.insts.length, 1, 'background refresh with same data reuses the table');
+    assert.strictEqual(env.insts[0].replaced, 0, 'no replaceData when signature unchanged');
+    const m2 = fixture(); m2.rows[0].priority = '高';
+    ctx.matrix = { build: () => m2 };
+    inv.update(slot, ctx);
+    assert.strictEqual(env.insts.length, 1); assert.strictEqual(env.insts[0].replaced, 1, 'changed display data -> replaceData, not rebuild');
+    assert.strictEqual(env.insts[0].destroyed, 0);
+    inv.destroy(slot);
+    assert.strictEqual(env.insts[0].destroyed, 1);
+    assert.deepStrictEqual(inv._stats(), before);
+    inv.destroy(slot); assert.strictEqual(env.insts[0].destroyed, 1, 'second destroy does not re-destroy');
+    inv.mount(slot, ctx);
+    assert.strictEqual(env.insts.length, 2, 'mount after destroy builds a fresh table');
+    assert.notStrictEqual(inv._state(slot).table, env.insts[0]);
+    inv.destroy(slot);
+    assert.strictEqual(env.insts[1].destroyed, 1); assert.deepStrictEqual(inv._stats(), before); assert.strictEqual(env.win.ls.length, 0);
+  } finally { env.restore(); }
+});
+
+test('destroy: library finishing AFTER destroy builds nothing', async () => {
+  const env = lifeEnv(); env.install(); delete globalThis.Tabulator;
+  let slot;
+  try {
+    const before = inv._stats();
+    slot = tabSlot(); const ctx = mkCtx(fixture());
+    inv.mount(slot, ctx);
+    assert.strictEqual(env.scripts.length, 1, 'loader requested the local script');
+    assert.ok(/\/vendor\/tabulator\//.test(env.scripts[0].src) && !/^https?:/.test(env.scripts[0].src));
+    assert.ok(slot.innerHTML.includes('data-fr-root'), 'native shown while loading');
+    inv.destroy(slot);
+    assert.strictEqual(slot.innerHTML, '');
+    // library arrives late
+    globalThis.Tabulator = env.FakeTab; env.scripts[0].onload();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    assert.strictEqual(env.insts.length, 0, 'no table built');
+    assert.strictEqual(slot.innerHTML, '', 'detached slot untouched');
+    assert.strictEqual(inv._state(slot), undefined);
+    assert.deepStrictEqual(inv._stats(), before);
+    assert.strictEqual(env.win.ls.length, 0);
+    // a failing load after destroy must not write an error into the slot either
+  } finally { env.restore(); }
+});
