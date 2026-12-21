@@ -1,3 +1,5 @@
+> **Update (lead, final seam):** this report was written against an earlier scaffold seam; section 6 item 1 records the re-run on the final code. The first harness run on the final seam caught a real regression (the Tabulator instance was rebuilt on background refresh); it was fixed by keeping the `.fc-results` node across a soft refresh and the harness then passed 13/13.
+
 # Fleet Review phase 1-2: test report (role F)
 
 Date of the runs: 2026-12-21. Worktree `D:/Sandbox/fleet-center-review`, branch `feat/fleet-review-phase1-2` (uncommitted tree).
@@ -109,7 +111,7 @@ Nothing is over budget. Numbers are from an office PC with other processes runni
 
 ## 6. Could NOT be verified (the lead needs to do this)
 
-1. **The final seam.** All browser runs used the scaffold seam currently in `fleet_center.js` (the one A found conflicts with #11/#14/#16). When the minimal-seam version is applied, rerun the node suites and the harness; the integration test's seam checks look for the `FR_FILES` line and lines containing `fleet-review`, `fleet_review` or `FR(`, so keep those markers.
+1. **Final seam: verified by the lead after the minimal-seam rewrite** (2026-12-21): all 8 node suites pass (8+13+15+16+23+17+17+12 tests incl. the existing `test_fleet_center_ui.cjs`), the 3 Python suites pass, and the in-browser harness reports `DONE 13/13` with no write-call violations. A trial merge of this branch into the tips of #11, #12, #13, #14 and #16 is conflict-free, passes `node --check` and the existing UI tests (8/9/9/9/11) plus all `test_fr_*` suites.
 2. **The real Frappe desk.** The shim replaces `frappe.call`, `require`, the page framework and `Dialog`. Not verified: real `frappe.require` ordering, `/assets/fleet_bridge/...` paths after `bench build` (CSS in `public/css`, vendored files in `public/vendor`), real jQuery dialogs (the note dialog and reminder summary dialog were never opened; only a stand-in `.modal.show` textarea was tested), Frappe's own CSS and dark theme, session expiry during a refresh, and the real `overview()` payload (the fixture now has its shape but is synthetic).
 3. **Other browsers and devices.** Only the Browser pane (Chromium). Not run: Firefox, Safari, Edge, a real phone or tablet, IME composition (注音/倉頡) while a refresh arrives, screen readers, keyboard-only walk-through (Tabulator header cells are not tab stops; the sort `<select>` is the keyboard path), touch scrolling.
 4. **Window scroll and long sessions.** Window scroll restore is implemented but the harness page is short; list scroll was tested. No soak test (hours of refreshes, memory growth, listener accumulation).
