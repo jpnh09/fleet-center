@@ -73,7 +73,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
       : '未能確認儲存成功，請重新整理核對後再試。';
   let activeReminder, refreshing = false, refreshPending = false, refreshTimer;
   let data, selected = saved.selected, highlighted = saved.highlighted,
-    view = ["assets","reminders","calendar","road","inventory"].includes(saved.view) ? saved.view : "assets",
+    view = ["assets","reminders","calendar","road"].includes(saved.view) ? saved.view : "assets",
     roadFilter = ["current","truck","major","latest","unknown","ended"].includes(saved.roadFilter) ? saved.roadFilter : "current",
     roadQuery = typeof saved.roadQuery === "string" ? saved.roadQuery : "",
     roadClass = ["all","國道","省道","b1"].includes(saved.roadClass) ? saved.roadClass : "all",
@@ -83,39 +83,9 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     kind = labels[saved.kind] ? saved.kind : "", period = ["all","7","30","60","90","past"].includes(saved.period) ? saved.period : "all",
     onlyHigh = saved.onlyHigh === true, bulkSelected = new Set(), bulkBusy = false,
     category = ["保險","通行證","驗車","其他提醒"].includes(saved.category) ? saved.category : "",
-    month = calendar.validMonth(saved.month) ? saved.month : null,
-    inv = saved.inv && typeof saved.inv === "object" && !Array.isArray(saved.inv) ? saved.inv : {};   // fleet-review: inventory UI state
-  // fleet-review: feature flags, module loading and the ctx handed to the modules (docs/fleet-review/ARCHITECTURE.md)
-  const FR_FILES = ["plate","filters","refresh","matrix","inventory"].map(n => `/assets/fleet_bridge/js/fleet_review/${n}.js`);
-  const frOff = () => { try { return (window.localStorage.getItem("fleet-review-off") || "").split(","); } catch (_) { return []; } };
-  const FR = name => (frOff().includes(name) ? null : frappe.fleet_review?.[name] || null);
-  const frReady = () => new Promise(resolve => {
-    const timer = setTimeout(resolve, 8000);   // a missing script must never block the page: legacy behaviour then runs
-    try { frappe.require(FR_FILES, () => { clearTimeout(timer); resolve(); }); } catch (_) { clearTimeout(timer); resolve(); }
-  });
-  const FR_STATE_KEYS = ["view","query","kind","period","category","onlyHigh","showLow"];
-  function frCtx() {
-    return {data, calendar, esc, sourceKind, userKey: frappe.session.user, storage: (() => { try { return window.localStorage; } catch (_) { return null; } })(), inv,
-      getState: () => ({view, query, kind, period, category, onlyHigh, showLow}),
-      setState: patch => {
-        if (!patch || typeof patch !== "object") return;
-        for (const k of FR_STATE_KEYS) if (k in patch) {
-          const v = patch[k];
-          if (k === "view" && ["assets","reminders","calendar","road","inventory"].includes(v)) view = v;
-          else if (k === "query" && typeof v === "string") query = v;
-          else if (k === "kind" && (v === "" || labels[v])) kind = v;
-          else if (k === "period" && ["all","7","30","60","90","past"].includes(v)) period = v;
-          else if (k === "category" && ["","保險","通行證","驗車","其他提醒"].includes(v)) category = v;
-          else if (k === "onlyHigh" && typeof v === "boolean") onlyHigh = v;
-          else if (k === "showLow" && typeof v === "boolean") showLow = v;
-        }
-        render();
-      },
-      openAsset: id => { if (data.assets.some(a => a.id === id)) { selected = id; view = "assets"; render(); } },
-      persist: () => saveState()};
-  }
+    month = calendar.validMonth(saved.month) ? saved.month : null;
   function saveState() {
-    try {sessionStorage.setItem(stateKey,JSON.stringify({selected,highlighted,view,query,kind,period,category,month,showLow,roadFilter,roadQuery,onlyHigh,roadClass,roadMode,mapAll,inv}));} catch (_) {}
+    try {sessionStorage.setItem(stateKey,JSON.stringify({selected,highlighted,view,query,kind,period,category,month,showLow,roadFilter,roadQuery,onlyHigh,roadClass,roadMode,mapAll}));} catch (_) {}
   }
   root.innerHTML = `<style>
     .fleet-center{--fc-ink:#163b43;--fc-muted:#5f747b;--fc-line:#dce7e8;color:var(--text-color);padding:4px 0 28px}
@@ -136,6 +106,42 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     @media(max-width:800px){.fc-road-status{grid-template-columns:repeat(2,minmax(0,1fr))}.fc-cards{grid-template-columns:repeat(2,1fr)}.fc-grid{grid-template-columns:1fr}.fc-list{max-height:300px}.fc-hero{padding:20px;align-items:flex-start}.fc-date{display:none}.fc-toolbar input{width:100%}.fc-meta{grid-template-columns:repeat(2,1fr)}.fc-detail{padding:17px}.fc-calendar-desktop{display:none}.fc-calendar-mobile{display:block}.fc-calendar-mobile .fc-event{font-size:13px;padding:8px}.fc-month-controls{flex-wrap:wrap}.fc-tabs{width:100%}.fc-tabs button{padding:9px 11px}.fc-summary-actions .btn{white-space:normal}}
   </style><div class="fc-content"><div class="fc-busy" role="status">正在讀取車隊資料…</div></div>`;
   const content = root.querySelector(".fc-content");
+  // fleet-review: status area (stale banner, "有新資料" control) sits above the page content; created here so the template lines stay untouched
+  const statusSlot = document.createElement("div"); statusSlot.className = "fr-status-slot";
+  statusSlot.style.cssText = "position:sticky;top:0;z-index:5;display:flex;flex-direction:column;gap:6px;align-items:flex-start";
+  content.insertAdjacentElement("beforebegin", statusSlot);
+  let inv = {}; try { const x = JSON.parse(sessionStorage.getItem(stateKey + ":inv") || "{}"); if (x && typeof x === "object" && !Array.isArray(x)) inv = x; } catch (_) {}
+  if (saved.view === "inventory") view = "inventory";   // fleet-review: no edit to the view allow-list line
+  // fleet-review: feature flags, module loading and the ctx handed to the modules (docs/fleet-review/ARCHITECTURE.md)
+  const FR_FILES = ["plate","filters","refresh","matrix","inventory"].map(n => `/assets/fleet_bridge/js/fleet_review/${n}.js`);
+  const frOff = () => { try { return (window.localStorage.getItem("fleet-review-off") || "").split(","); } catch (_) { return []; } };
+  const FR = name => (frOff().includes(name) ? null : frappe.fleet_review?.[name] || null);
+  const frReady = () => new Promise(resolve => {
+    const timer = setTimeout(resolve, 8000);   // a missing script must never block the page: legacy behaviour then runs
+    try { frappe.require(FR_FILES, () => { clearTimeout(timer); resolve(); }); } catch (_) { clearTimeout(timer); resolve(); }
+  });
+  let frHold = false;
+  const FR_STATE_KEYS = ["view","query","kind","period","category","onlyHigh","showLow"];
+  function frCtx() {
+    return {data, calendar, esc, sourceKind, userKey: frappe.session.user, storage: (() => { try { return window.localStorage; } catch (_) { return null; } })(), inv,
+      getState: () => ({view, query, kind, period, category, onlyHigh, showLow}),
+      setState: patch => {
+        if (!patch || typeof patch !== "object") return;
+        for (const k of FR_STATE_KEYS) if (k in patch) {
+          const v = patch[k];
+          if (k === "view" && ["assets","reminders","calendar","road","inventory"].includes(v)) view = v;
+          else if (k === "query" && typeof v === "string") query = v;
+          else if (k === "kind" && (v === "" || labels[v])) kind = v;
+          else if (k === "period" && ["all","7","30","60","90","past"].includes(v)) period = v;
+          else if (k === "category" && ["","保險","通行證","驗車","其他提醒"].includes(v)) category = v;
+          else if (k === "onlyHigh" && typeof v === "boolean") onlyHigh = v;
+          else if (k === "showLow" && typeof v === "boolean") showLow = v;
+        }
+        render();
+      },
+      openAsset: id => { if (data.assets.some(a => a.id === id)) { selected = id; view = "assets"; render(); } },
+      persist: () => { try { sessionStorage.setItem(stateKey + ":inv", JSON.stringify(inv)); } catch (_) {} }};
+  }
   function filteredAssets() {
     const byKind = data.assets.filter(a => !kind || a.kind === kind);
     const smart = FR("plate");   // fleet-review: plate-aware search (full/half width, case, hyphen, suffix, several plates)
@@ -247,7 +253,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     if (!r) return;
     const asset = data.assets.find(a=>a.id===r.asset_id);
     const dialog = existingDialog || new frappe.ui.Dialog({title:"提醒摘要",size:"large",fields:[{fieldtype:"HTML",fieldname:"summary"}]});
-    activeReminder = {id, dialog};
+    activeReminder = {id, dialog, key: JSON.stringify([r, asset?.native])};   // fleet-review: key lets a refresh skip rebuilding an unchanged summary
     if (!existingDialog) {
       dialog.$wrapper.find('.btn-modal-close').attr('aria-label','關閉提醒摘要');
       dialog.$wrapper.on('hidden.bs.modal',()=>{if(activeReminder?.dialog===dialog)activeReminder=null;});
@@ -501,6 +507,8 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
   }
   function renderResults() {
     const results = content.querySelector(".fc-results");
+    if (frHold) return;   // fleet-review: a soft refresh re-renders the header only and keeps the existing results node
+    if (view === "inventory" && FR("inventory")) { FR("inventory").mount(results, frCtx()); return; }   // fleet-review
     if (view === "road") {
       results.innerHTML = renderRoad();
       if (roadMode === 'map' && roadData?.installed) mountRoadMap();
@@ -510,20 +518,24 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
       results.innerHTML = `<div class="fc-grid"><div class="fc-list"><div class="fc-list-head">${list.length} 筆主檔 · 點選查看完整資料</div>${list.map(a=>`<button type="button" class="fc-asset" data-asset="${esc(a.id)}" aria-current="${a.id===selected}"><strong>${esc(a.plate)}</strong><small>${esc(labels[a.kind])} · ${text(a.profile.make)}</small><span class="fc-chip">${a.profile.reminders.length} 筆提醒</span><span class="fc-chip">${esc(a.status)}</span>${a.reminder_priority!=='一般'?`<span class="fc-chip ${a.reminder_priority==='高優先'?'fc-priority-high':'fc-priority-low'}">${esc(a.reminder_priority)}</span>`:''}</button>`).join("") || '<div class="fc-empty">查無資料</div>'}</div><article class="fc-detail" aria-label="車輛詳細資料">${detail(list.find(a=>a.id===selected))}</article></div>`;
     } else if (view === "calendar") {
       results.innerHTML = renderCalendar();
-    } else if (view === "inventory" && FR("inventory")) {
-      FR("inventory").mount(results, frCtx());   // fleet-review: read-only inventory matrix (keeps its own DOM between calls)
     } else {
       results.innerHTML = reminderTable(filteredReminders());
     }
     saveState();
   }
+  function frDecorate() {   // fleet-review: tab, shortcut hint and filter slot are injected, so the big template lines stay untouched
+    const tabs = content.querySelector(".fc-tabs");
+    if (tabs && FR("inventory")) tabs.querySelector('[data-view="road"]')?.insertAdjacentHTML("afterend", `<button role="tab" data-view="inventory" aria-selected="${view==='inventory'}" title="Alt+6">盤點表</button>`);
+    content.querySelector(".fc-results")?.insertAdjacentHTML("beforebegin", '<div class="fr-filter-slot"></div>');
+    FR("filters")?.mount?.(content.querySelector(".fr-filter-slot"), frCtx());
+  }
   function render() {
     const c = data.counts;
     content.innerHTML = `<div class="fc-hero"><div><div class="fc-eyebrow">FLEET OPERATIONS</div><h2>${esc(data.company || "Fleet Center")}</h2><p>車籍、保險、通行證與日期提醒，集中查閱。</p></div><div class="fc-date">資料讀取時間<br>${esc(data.as_of.slice(0,19))}</div></div>
       <div class="fc-cards"><button class="fc-card" data-card="assets"><span>車隊與資料主檔</span><strong>${c.assets}</strong><small>${c.kinds.Truck||0} 貨車 · ${c.kinds.Trailer||0} 拖車 · 其他 ${c.assets-(c.kinds.Truck||0)-(c.kinds.Trailer||0)}</small></button><button class="fc-card" data-card="30"><span>未來 30 天</span><strong>${c.next_30_days}</strong><small>依提醒顯示日期篩選</small></button><button class="fc-card" data-card="90"><span>未來 90 天</span><strong>${c.next_90_days}</strong><small>含未來 30 天</small></button><button class="fc-card" data-card="past"><span>已過提醒日期</span><strong>${c.past_dates}</strong><small>需要核對，未判定失效</small></button></div>
-      <div class="fc-notice">${esc(data.notice)}</div><div class="fc-toolbar"><div class="fc-tabs" role="tablist" aria-label="車隊檢視"><button role="tab" data-view="assets" aria-selected="${view==='assets'}" title="Alt+1">車籍總覽</button><button role="tab" data-view="reminders" aria-selected="${view==='reminders'}" title="Alt+2">日期提醒</button><button role="tab" data-view="calendar" aria-selected="${view==='calendar'}" title="Alt+3">行事曆</button><button role="tab" data-view="road" aria-selected="${view==='road'}" title="Alt+4">道路情報</button>${FR("inventory")?`<button role="tab" data-view="inventory" aria-selected="${view==='inventory'}" title="Alt+5">盤點表</button>`:''}<span class="fc-shortcuts" aria-hidden="true">Alt+1～${FR("inventory")?5:4} 切換 · / 搜尋</span></div>${view==='road'?`<input type="search" aria-label="搜尋道路、位置或事件" placeholder="搜尋道路、位置或事件" value="${esc(roadQuery)}">`:`<input type="search" aria-label="搜尋車牌、廠牌或標籤" placeholder="搜尋車牌、廠牌或標籤" value="${esc(query)}"><select aria-label="車輛分類" data-filter="kind"><option value="">所有分類</option>${Object.entries(labels).map(([k,v])=>`<option value="${esc(k)}" ${kind===k?'selected':''}>${v}（${c.kinds[k]||0}）</option>`).join('')}</select>`}</div>${reminderChips()}<div class="fr-filter-slot"></div><div class="fc-results"></div>`;
-    FR("filters")?.mount?.(content.querySelector(".fr-filter-slot"), frCtx());   // fleet-review: favourite filters
+      <div class="fc-notice">${esc(data.notice)}</div><div class="fc-toolbar"><div class="fc-tabs" role="tablist" aria-label="車隊檢視"><button role="tab" data-view="assets" aria-selected="${view==='assets'}" title="Alt+1">車籍總覽</button><button role="tab" data-view="reminders" aria-selected="${view==='reminders'}" title="Alt+2">日期提醒</button><button role="tab" data-view="calendar" aria-selected="${view==='calendar'}" title="Alt+3">行事曆</button><button role="tab" data-view="road" aria-selected="${view==='road'}" title="Alt+4">道路情報</button><span class="fc-shortcuts" aria-hidden="true">Alt+1～4 切換 · / 搜尋</span></div>${view==='road'?`<input type="search" aria-label="搜尋道路、位置或事件" placeholder="搜尋道路、位置或事件" value="${esc(roadQuery)}">`:`<input type="search" aria-label="搜尋車牌、廠牌或標籤" placeholder="搜尋車牌、廠牌或標籤" value="${esc(query)}"><select aria-label="車輛分類" data-filter="kind"><option value="">所有分類</option>${Object.entries(labels).map(([k,v])=>`<option value="${esc(k)}" ${kind===k?'selected':''}>${v}（${c.kinds[k]||0}）</option>`).join('')}</select>`}</div>${reminderChips()}<div class="fc-results"></div>`;
     renderResults();
+    frDecorate();
   }
   root.addEventListener("input", e => {if(e.target.type==='search'){if(view==='road')roadQuery=e.target.value;else query=e.target.value;renderResults();}});
   root.addEventListener("change", e => {
@@ -635,31 +647,91 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
     if(b.dataset.open){selected=b.dataset.open;view='assets';render();}
     if(b.dataset.card){query='';kind='';category='';view=b.dataset.card==='assets'?'assets':'reminders';period=b.dataset.card;render();}
   });
+  // fleet-review: background refresh (docs/fleet-review/ARCHITECTURE.md, refresh.js). Without the module this is the legacy behaviour.
+  let lastFetchAt = 0, lastSig = null, pendingData = null, frTracker = null;
+  const REFRESH_GAP = 4000, POLL_GAP = 45000;   // realtime + visibility + focus bursts coalesce; the 60 s poll skips if data is fresh
+  const frEditing = () => { const rf = FR("refresh"); return !!rf?.isEditing?.(document, {within: [content.querySelector(".fc-results"), content.querySelector(".fr-filter-slot")]}); };
+  function paintStatus() {
+    const rf = FR("refresh");
+    statusSlot.innerHTML = rf && frTracker ? frTracker.bannerHtml(esc) + (pendingData ? rf.pendingHtml() : "") : "";
+  }
+  statusSlot.addEventListener("click", e => { if (e.target.closest("[data-fr-apply-update]")) applyPending(); });
+  function applyData(next) {
+    data = next; month = month || data.today.slice(0,7);
+    for (const id of [...bulkSelected]) if (!data.reminders.some(x=>x.record_id===id)) bulkSelected.delete(id);
+  }
+  function reshowReminder(rf) {
+    if (!(activeReminder && activeReminder.dialog.$wrapper.is(':visible'))) return;
+    const r = data.reminders.find(x => x.record_id === activeReminder.id);
+    if (!r) return;
+    const key = JSON.stringify([r, data.assets.find(a => a.id === r.asset_id)?.native]);
+    if (rf && key === activeReminder.key) return;   // unchanged: keep the open summary (scroll, selection) untouched
+    const ar = activeReminder;
+    if (rf) rf.rerender(ar.dialog.$wrapper[0], () => showReminder(ar.id, ar.dialog)); else showReminder(ar.id, ar.dialog);
+  }
+  // Replace the DOM from `next` while keeping focus, caret, scroll, open <details> and unsaved field text.
+  function applySoft(next, rf, sig, background) {
+    applyData(next); lastSig = sig; pendingData = null;
+    const typing = !!document.activeElement?.closest?.(".fc-toolbar") && document.activeElement.matches("input,select,textarea");
+    if (!content.querySelector(".fc-results")) rf.rerender(content, render);
+    else if (background && view === 'road' && roadMode === 'map') { /* the map keeps itself */ }
+    else if (background && typing) rf.rerender(content, renderResults);   // search box keeps its caret / IME composition; header cards refresh on the next full render
+    else {
+      // header, cards and toolbar are rebuilt; the results node (Tabulator, lists, scroll) is moved back so nothing inside it is recreated unnecessarily
+      const old = content.querySelector(".fc-results");
+      rf.rerender(content, () => { frHold = true; try { render(); } finally { frHold = false; } content.querySelector(".fc-results").replaceWith(old); renderResults(); });
+    }
+    paintStatus(); reshowReminder(rf);
+  }
+  function applyPending() {
+    const rf = FR("refresh"); if (!pendingData || !rf) return;
+    const next = pendingData; applySoft(next, rf, rf.signature(next), false);
+  }
   async function load(background = false) {
     if (refreshing) {refreshPending=true;return;}
-    refreshing=true;
+    refreshing=true; lastFetchAt=Date.now();
+    const rf = FR("refresh");
+    if (rf && !frTracker) { frTracker = rf.tracker({now: () => new Date()}); rf.watch?.(document); }
     try {
       const r = await frappe.call({method:"fleet_bridge.dashboard.overview", type:"GET"});
-      data=r.message; month=month||data.today.slice(0,7);
-      for (const id of [...bulkSelected]) if (!data.reminders.some(x=>x.record_id===id)) bulkSelected.delete(id);
-      const searchFocused = document.activeElement === content.querySelector('input[type=search]');
-      if(background && view === 'road' && roadMode === 'map') {
-        // keep the map as it is; road data refreshes on its own and redraws only when events change
-      } else if(background && searchFocused) {
-        renderResults();
-      } else {render();}
-      if(activeReminder && activeReminder.dialog.$wrapper.is(':visible')) showReminder(activeReminder.id,activeReminder.dialog);
+      const next = r.message;
+      frTracker?.success();
+      if (rf && data) {
+        const sig = rf.signature(next);
+        if (sig === lastSig) {
+          // nothing changed: no DOM work beyond the timestamp
+          pendingData = null; data.as_of = next.as_of;
+          const stamp = content.querySelector(".fc-date"); if (stamp) stamp.innerHTML = `資料讀取時間<br>${esc(data.as_of.slice(0,19))}`;
+          paintStatus();
+        } else if (background && frEditing()) {
+          // an unsaved edit is in progress: keep showing (and saving against) the data the operator is looking at
+          pendingData = next; paintStatus();
+        } else applySoft(next, rf, sig, background);
+      } else {
+        applyData(next); if (rf) lastSig = rf.signature(next); pendingData = null;
+        const searchFocused = document.activeElement === content.querySelector('input[type=search]');
+        if(background && view === 'road' && roadMode === 'map') {
+          // keep the map as it is; road data refreshes on its own and redraws only when events change
+        } else if(background && searchFocused) {
+          renderResults();
+        } else {render();}
+        paintStatus(); reshowReminder(null);
+      }
     }
-    catch(e) {if(!background || !data)content.innerHTML='<div class="fc-empty" role="alert">無法讀取車隊資料。請確認登入權限或按「重新整理」重試；本頁未修改任何資料。</div>';}
+    catch(e) {
+      frTracker?.failure(e);
+      if(!data || !frTracker) { if(!background || !data)content.innerHTML='<div class="fc-empty" role="alert">無法讀取車隊資料。請確認登入權限或按「重新整理」重試；本頁未修改任何資料。</div>'; }
+      else { paintStatus(); if(!background)frappe.show_alert({message:'重新整理失敗，仍顯示舊資料。',indicator:'orange'}); }
+    }
     finally {refreshing=false;if(refreshPending){refreshPending=false;scheduleRefresh();}}
   }
   function isVisible(){return document.visibilityState==='visible' && frappe.get_route()[0]==='fleet-center';}
-  function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(isVisible())load(true);},400);}
+  function scheduleRefresh(){clearTimeout(refreshTimer);const wait=FR("refresh")?Math.max(400,lastFetchAt+REFRESH_GAP-Date.now()):400;refreshTimer=setTimeout(()=>{if(isVisible())load(true);},wait);}
   document.addEventListener('keydown', e => {
     if (!data || !isVisible() || document.querySelector('.modal.show')) return;
     const t = e.target;
     if (t && (t.isContentEditable || ['INPUT','TEXTAREA','SELECT'].includes(t.tagName))) return;
-    const tab = {Digit1:'assets', Digit2:'reminders', Digit3:'calendar', Digit4:'road', Digit5:FR('inventory')?'inventory':undefined}[e.code];
+    const tab = {Digit1:'assets', Digit2:'reminders', Digit3:'calendar', Digit4:'road'}[e.code];
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && tab) {
       e.preventDefault(); view = tab; if (view === 'road' && roadData) loadRoad(true); render(); return;
     }
@@ -668,14 +740,19 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
       if (box) { e.preventDefault(); box.focus(); box.select(); }
     }
   });
+  document.addEventListener('keydown', e => {   // fleet-review: Alt+6, separate listener (Alt+5 may be taken by 行政)
+    if (e.code !== 'Digit6' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !data || !isVisible() || !FR('inventory') || document.querySelector('.modal.show')) return;
+    if (e.target && (e.target.isContentEditable || ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))) return;
+    e.preventDefault(); view = 'inventory'; render();
+  });
   frappe.realtime.on('fleet_reminders_changed',scheduleRefresh);
   frappe.realtime.on('fleet_road_events_changed',()=>{if(isVisible()&&view==='road'){if(!roadError)loadRoad(true);}else if(!roadLoading)roadData=null;});
   document.addEventListener('visibilitychange',()=>{if(isVisible())scheduleRefresh();});
   window.addEventListener('focus',()=>{if(isVisible())scheduleRefresh();});
   // After a failed road request, stop automatic retries (each would pop an error); the 重試 button resets it.
-  setInterval(()=>{if(isVisible()){load(true);if(view==='road'&&!roadError)loadRoad(true);}},60000);
+  setInterval(()=>{if(isVisible()){if(!FR("refresh")||Date.now()-lastFetchAt>=POLL_GAP)load(true);if(view==='road'&&!roadError)loadRoad(true);}},60000);
   frappe.pages['fleet-center'].on_page_show=()=>{if(data)scheduleRefresh();};
   page.set_primary_action("重新整理",()=>load(false),"refresh");
   page.add_inner_button("管理工作區",()=>frappe.set_route("Workspaces","車隊管理"));
-  frReady().then(() => load());   // fleet-review: modules first, legacy behaviour if any is missing
+  frReady().then(() => load());   // fleet-review
 };
