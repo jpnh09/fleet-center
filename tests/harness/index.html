@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>fleet-review harness (loading)</title>
+<!-- In-browser harness: the REAL fleet_center.js page + REAL fleet_review modules + REAL vendored Tabulator over a stubbed frappe.
+     Serve with:  python -I tests/harness/serve.py   then open http://127.0.0.1:8765/   (add ?manual=1 to not auto-run scenarios).
+     Results: window.__results, document.title ("DONE passed/total"), and the list below. No external requests (CSP enforces it). -->
+<style>
+  :root { --card-bg: #fff; --control-bg: #f1f4f5; --text-color: #1f2d33; --border-color: #dce7e8; }
+  body { margin: 0; font: 14px/1.5 "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; color: var(--text-color); background: #f6f8f9; }
+  #bar { padding: 6px 14px; background: #153f48; color: #fff; font-size: 12px; display: flex; gap: 14px; align-items: center; }
+  #wrapper { max-width: 1400px; margin: 0 auto; padding: 12px 18px; }
+  #out { max-width: 1400px; margin: 0 auto 30px; padding: 8px 18px; font: 12px/1.6 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+  .pass { color: #0a7a3c; } .fail { color: #b3261e; font-weight: 700; }
+  .btn { border: 1px solid #c9d6d8; background: #fff; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="bar"><strong>fleet-review harness</strong><span id="status">starting…</span>
+  <button class="btn" id="run" type="button">重新執行情境</button></div>
+<div id="wrapper"></div>
+<pre id="out" aria-live="polite"></pre>
+<script src="/harness/frappe_shim.js"></script>
+<script src="/page/fleet_center.js"></script>
+<script src="/harness/scenarios.js"></script>
+<script src="/harness/shots.js"></script>
+</body>
+</html>

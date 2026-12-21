@@ -1,0 +1,40 @@
+/* Fleet Review inventory view. Local only, no external resources. */
+.fr-root{--fr-line:var(--fc-line,#dce7e8);--fr-muted:var(--fc-muted,#5f747b);--fr-ink:var(--fc-ink,#163b43)}
+.fr-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 12px}
+.fr-chips{display:flex;flex-wrap:wrap;gap:6px}
+.fr-onlyreview,.fr-sortsel{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px}
+.fr-sortsel select,.fr-filters input,.fr-filters select{border:1px solid var(--fr-line);border-radius:7px;padding:6px 9px;background:var(--card-bg);color:inherit;max-width:100%}
+.fr-filters{display:flex;flex-wrap:wrap;gap:8px 12px;margin:0 0 10px;font-size:12px}
+.fr-filters label{display:inline-flex;align-items:center;gap:5px;margin:0}
+.fr-summary{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.fr-summary>div{border:1px solid var(--fr-line);border-radius:10px;padding:8px 14px;background:var(--card-bg);min-width:84px}
+.fr-summary dt{font-size:11px;color:var(--fr-muted);font-weight:normal}
+.fr-summary dd{margin:2px 0 0;font-size:20px;font-weight:600;color:var(--fr-ink);font-variant-numeric:tabular-nums}
+.fr-summary small{display:block;font-size:11px;font-weight:normal;color:var(--fr-muted)}
+.fr-notice:empty{display:none}.fr-notice{margin:0 0 10px;padding:8px 12px;border:1px solid #e2b46b;background:#fff7e7;border-radius:8px;font-size:12px;color:#6b4a12}
+.fr-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.fr-scroll{overflow:auto;max-height:70vh;border:1px solid var(--fr-line);border-radius:12px}
+.fr-scroll:focus-visible,.fr-cellbtn:focus-visible,.fr-plate:focus-visible,.fr-sortbtn:focus-visible{outline:2px solid #153f48;outline-offset:2px}
+.fr-table{min-width:760px}.fr-table thead th{position:sticky;top:0;z-index:2}
+.fr-frozen{position:sticky;left:0;z-index:1;background:var(--card-bg);box-shadow:1px 0 0 var(--fr-line)}.fr-table thead .fr-frozen{z-index:3;background:var(--control-bg)}
+.fr-table tbody th{font-weight:normal;text-align:left;padding:12px;border-top:1px solid var(--fr-line);vertical-align:top}
+.fr-plate,.fr-sortbtn,.fr-cellbtn{border:0;background:transparent;padding:0;color:#1f727a;font:inherit;text-align:left}
+.fr-plate{font-weight:600;letter-spacing:.3px}.fr-sortbtn{font-weight:600;color:inherit}
+.fr-cell{font-size:13px;line-height:1.5}.fr-cellbtn{color:inherit;cursor:pointer;display:block;width:100%}
+.fr-hit,.fr-hit-cell{background:#eff8f4}.fr-hit{box-shadow:inset 3px 0 #2e8180;padding-left:6px;border-radius:4px}
+.fr-st{display:inline-block;font-size:11px;border-radius:4px;padding:1px 6px;margin-right:4px;background:#edf1f2;color:#40545b;white-space:nowrap}
+.fr-s-overdue>.fr-st,.fr-s-overdue>button>.fr-st,.fr-st.fr-s-overdue{background:#fde8e8;color:#9f1d1d;font-weight:700}
+.fr-st.fr-s-soon,.fr-s-soon .fr-st{background:#fff2da;color:#79551e}
+.fr-st.fr-s-ok,.fr-s-ok .fr-st{background:#e4f2ed;color:#25664e}
+.fr-st.fr-s-undated,.fr-st.fr-s-invalid,.fr-st.fr-s-review,.fr-s-undated .fr-st,.fr-s-invalid .fr-st{background:#e8eefb;color:#34508a}
+.fr-extra{color:var(--fr-muted);font-size:12px}
+.fr-recs{margin:8px 0 2px;padding:8px 10px 8px 26px;background:var(--control-bg);border-radius:8px;font-size:12px}
+.fr-recs li{margin:0 0 8px}.fr-rec-meta,.fr-rec-notes{color:var(--fr-muted);overflow-wrap:anywhere}.fr-rec-notes{white-space:pre-wrap}
+.fr-tabhost .tabulator{border:1px solid var(--fr-line);border-radius:12px;font-size:13px}
+.fr-tabhost .tabulator .tabulator-cell{white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+.fr-tabhost .tabulator .tabulator-col-title{white-space:normal}
+.fr-tabhost .tabulator .tabulator-header-filter input,.fr-tabhost .tabulator .tabulator-header-filter select{width:100%;box-sizing:border-box;border:1px solid var(--fr-line);border-radius:6px;padding:3px 6px;background:var(--card-bg);color:inherit}
+.fr-review{margin-top:18px}.fr-review h4{font-size:15px;margin:0 0 6px}.fr-review ul{list-style:none;padding:0;margin:8px 0 0}
+.fr-review li{padding:8px 0;border-top:1px solid var(--fr-line);font-size:13px;overflow-wrap:anywhere}.fr-review small{color:var(--fr-muted)}
+.fr-cover{margin-top:14px;font-size:12px}.fr-cover ul{margin:4px 0 4px 18px;padding:0}
+@media (max-width:799px){.fr-summary>div{min-width:70px;padding:6px 10px}.fr-summary dd{font-size:17px}.fr-table{min-width:640px}}
