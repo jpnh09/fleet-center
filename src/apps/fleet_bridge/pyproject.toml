@@ -9,4 +9,4 @@ requires-python = ">=3.11"
 description = "Restricted fleet operations for a single-operator MCP pilot"
 
 [tool.setuptools.package-data]
-fleet_bridge = ["modules.txt", "**/*.json", "**/*.js", "**/*.css"]
+fleet_bridge = ["modules.txt", "**/*.json", "**/*.js", "**/*.css", "public/**/*"]
