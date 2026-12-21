@@ -53,14 +53,14 @@
 ## 3. 建議（具體）
 
 1. **PR 目標分支**：以 `road-info-lane-rule`（#9）為 base 開 Draft PR（與 ARCHITECTURE.md 一致）。若以 `main` 為 base，diff 會混入 #9 全部內容，無法審查。#9 合併後 GitHub 會自動把 base 改為 `main`。
-2. **合併順序**：本 PR 不依賴 #11–#16，也不被它們依賴。建議順序 #9 → 本 PR → #11 rebase 其上，或 #11 先合併再 rebase 本 PR；採最小接縫後兩種順序都不需要手動解衝突。若 #11 先行，本 PR 只需改兩處語意（Alt+6、`行政` 白名單，見 3.3）。
+2. **合併順序**：本 PR 不依賴 #11–#16，也不被它們依賴。建議順序 #9 → 本 PR → #11 rebase 其上，或 #11 先合併再 rebase 本 PR；採最小接縫後兩種順序都不需要手動解衝突。若 #11 先行，本 PR 只需改兩處語意（Alt+7、`行政` 白名單，見 3.3）。
 3. **接縫改成「只新增、不改既有行」**（我已實測，5 個目標分支全部零衝突）：
    - 不改 `view = [...]` 那一行；在宣告鏈之後另起一行 `if (saved.view === "inventory") view = "inventory";`。
    - 不改 `saveState`、`category`、`month`；`inv` 另存 `sessionStorage[stateKey + ":inv"]`，`ctx.persist` 只寫這個鍵。
    - 把 FR 區塊（`FR_FILES`、`frOff`、`FR`、`frReady`、`frCtx`）放在 `const content = root.querySelector(".fc-content");` 之後，不要放在 `saveState` 前。
    - 不改 tabs 樣板列；新增 `frDecorate()`，在 `render()` 的 `renderResults();` 之後一行呼叫，用 `insertAdjacentHTML` 把「盤點表」按鈕插到 `[data-view="road"]` 之後，並把 `fr-filter-slot` 插到 `.fc-results` 之前，再 `filters.mount`。注意呼叫行必須在 `renderResults();` 之後，放在它之前會與 #11 的樣板列相鄰而衝突。
    - 不改 `renderResults` 的 `else if` 鏈；在 `const results = ...` 後面加一行提早返回：`if (view === "inventory" && FR("inventory")) { FR("inventory").mount(results, frCtx()); return; }`。
-   - 不改 `Digit` 表；另加獨立的 `keydown` 監聽，**快捷鍵用 `Alt+6`**，避免與 #11 的 `Alt+5`。`Alt+1～4` 的提示文字不動（盤點表按鈕的 `title` 寫 Alt+6 即可）。
+   - 不改 `Digit` 表；另加獨立的 `keydown` 監聽，**快捷鍵用 `Alt+7`**，避免與 #11 的 `Alt+5`。`Alt+1～4` 的提示文字不動（盤點表按鈕的 `title` 寫 Alt+7 即可）。
    - `load();` 改為 `frReady().then(() => load());` 這一行單獨改，無衝突。
    - 驗證用的完整檔案與產生腳本：`C:/Users/user/AppData/Local/Temp/claude/s/947629970058/scratchpad/fleet_center.minseam.lf.js`、`.../minseam.py`、差異 `.../minseam_vs_9.diff`（以 scaffold 的 FR 區塊為來源，`persist` 已改為獨立鍵）。
 4. **#11 的語意相容**（請 B、D、E 注意）：
@@ -95,7 +95,7 @@
 ## 6. 給主代理的待辦（摘要）
 
 1. `fleet_center.js` 轉回 LF 並加 `.gitattributes`（阻擋性）。
-2. 採 3.3 的最小接縫（已實測零衝突），快捷鍵改 `Alt+6`。
+2. 採 3.3 的最小接縫（已實測零衝突），快捷鍵改 `Alt+7`。
 3. 矩陣直接用 `r.category`，排除 `admin`，並在 coverage 註記驗車關鍵字限制與通行證範圍。
 4. `filters.sanitize` 的 `category` 白名單與 `ctx.setState` 要容忍 #11 的 `行政` / `admin`。
 5. 不改任何 `<style>` 長行；盤點樣式自行注入。

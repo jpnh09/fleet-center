@@ -536,7 +536,11 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
   function frDecorate() {   // fleet-review: tab, shortcut hint and filter slot are injected, so the big template lines stay untouched
     if (frFresh) return;   // fleet-review: the detached header render must not mount anything
     const tabs = content.querySelector(".fc-tabs");
-    if (tabs && FR("inventory")) tabs.querySelector('[data-view="road"]')?.insertAdjacentHTML("afterend", `<button role="tab" data-view="inventory" aria-selected="${view==='inventory'}" title="Alt+6">盤點表</button>`);
+    const hint = tabs?.querySelector(".fc-shortcuts");
+    if (tabs && FR("inventory")) {
+      (hint || tabs).insertAdjacentHTML(hint ? "beforebegin" : "beforeend", `<button role="tab" data-view="inventory" aria-selected="${view==='inventory'}" title="Alt+7">盤點表</button>`);
+      if (hint) hint.textContent = hint.textContent.replace(/Alt\+1[～~]([4-6])/, (_, n) => n === "6" ? "Alt+1～7" : "Alt+1～" + n + "、Alt+7");
+    }
     content.querySelector(".fc-results")?.insertAdjacentHTML("beforebegin", '<div class="fr-filter-slot"></div>');
     FR("filters")?.mount?.(content.querySelector(".fr-filter-slot"), frCtx());
   }
@@ -737,7 +741,7 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
       } else {render();}
       if(activeReminder && activeReminder.dialog.$wrapper.is(':visible')) showReminder(activeReminder.id,activeReminder.dialog);
     }
-    catch(e) {if(!background || !data)content.innerHTML='<div class="fc-empty" role="alert">無法讀取車隊資料。請確認登入權限或按「重新整理」重試；本頁未修改任何資料。</div>';}
+    catch(e) {if(!data)content.innerHTML='<div class="fc-empty" role="alert">無法讀取車隊資料。請確認登入權限或按「重新整理」重試；本頁未修改任何資料。</div>';}
     finally {refreshing=false;if(refreshPending){refreshPending=false;scheduleRefresh();}}
   }
   function isVisible(){return document.visibilityState==='visible' && frappe.get_route()[0]==='fleet-center';}
@@ -755,8 +759,8 @@ frappe.pages["fleet-center"].on_page_load = function (wrapper) {
       if (box) { e.preventDefault(); box.focus(); box.select(); }
     }
   });
-  document.addEventListener('keydown', e => {   // fleet-review: Alt+6, separate listener (Alt+5 may be taken by 行政)
-    if (e.code !== 'Digit6' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !data || !isVisible() || !FR('inventory') || document.querySelector('.modal.show')) return;
+  document.addEventListener('keydown', e => {   // fleet-review: Alt+7, separate listener (reserve 5 and 6 for 行政 and 通行證)
+    if (e.code !== 'Digit7' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !data || !isVisible() || !FR('inventory') || document.querySelector('.modal.show')) return;
     if (e.target && (e.target.isContentEditable || ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))) return;
     e.preventDefault(); view = 'inventory'; render();
   });

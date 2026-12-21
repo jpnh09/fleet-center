@@ -143,7 +143,7 @@
   });
 
   const invReady = () => waitFor(() => $('.fr-root') && ($('.tabulator-row') || $('[data-fr-row]')), 12000, 'inventory rows');
-  scenario('leaving 盤點表 destroys the table, resize listener and timers; rapid switching, Alt+6 and openAsset leak nothing', async () => {
+  scenario('leaving 盤點表 destroys the table, resize listener and timers; rapid switching, Alt+7 and openAsset leak nothing', async () => {
     await tab('assets'); await sleep(100);
     const INV = frappe.fleet_review.inventory, baseL = fr.resizeListenerCount();
     await tab('inventory'); await invReady();
@@ -162,14 +162,14 @@
     for (let i = 0; i < 4; i++) { $('[data-view="inventory"]').click(); $('[data-view="assets"]').click(); }
     await sleep(150);
     ok(fr.resizeListenerCount() === baseL && $$('.tabulator').length === 0, 'rapid switching leaked: listeners ' + fr.resizeListenerCount() + ' vs ' + baseL);
-    // Alt+6 then Alt+1
+    // Alt+7 then Alt+1
     const key = code => document.dispatchEvent(new KeyboardEvent('keydown', { code, altKey: true, bubbles: true }));
-    key('Digit6'); await invReady();
-    ok(fr.resizeListenerCount() === baseL + 1 && $$('.tabulator').length <= 1, 'Alt+6 should mount exactly one inventory');
+    key('Digit7'); await invReady();
+    ok(fr.resizeListenerCount() === baseL + 1 && $$('.tabulator').length <= 1, 'Alt+7 should mount exactly one inventory');
     key('Digit1'); await sleep(150);
     ok(fr.resizeListenerCount() === baseL && !$('.fr-root') && $$('.tabulator').length === 0, 'Alt+1 left the inventory mounted');
     // openAsset from a plate link
-    key('Digit6'); await invReady();
+    key('Digit7'); await invReady();
     const link = await waitFor(() => $('[data-fr-open]'), 4000, 'plate link'); link.click(); await sleep(150);
     ok($('.fc-asset') && !$('.fr-root') && fr.resizeListenerCount() === baseL, 'openAsset left the inventory mounted (listeners ' + fr.resizeListenerCount() + ')');
     // away and back: a working table again
